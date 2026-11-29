@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
+import { getActiveTaxonomy } from "@/lib/taxonomy/server";
 import { getListingByIdAction } from "@/app/actions/listings";
 import { ListingForm } from "@/components/listings/ListingForm";
 
@@ -63,7 +64,10 @@ export default async function EditListingPage({ params }: EditListingPageProps) 
     );
   }
 
-  const listing = await getListingByIdAction(decodeURIComponent(id));
+  const [listing, taxonomy] = await Promise.all([
+    getListingByIdAction(decodeURIComponent(id)),
+    getActiveTaxonomy(),
+  ]);
 
   if (!listing || listing.owner_id !== user.id) {
     return (
@@ -126,6 +130,8 @@ export default async function EditListingPage({ params }: EditListingPageProps) 
           mode="edit"
           initialListing={listing}
           defaultCity={listing.city}
+          categories={taxonomy.categories}
+          cities={taxonomy.cities}
         />
       </div>
     </div>

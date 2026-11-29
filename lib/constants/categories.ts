@@ -14,15 +14,41 @@ import type { CategorySlug } from "@/lib/types/database";
  *   se păstrează într-un modul separat din `lib/constants/`.
  */
 
+/**
+ * Lista oficială de chei de iconițe Lucide disponibile pentru categoriile
+ * gestionate dinamic din Panoul Admin (`/admin` — v1.5.0).
+ */
+export const AVAILABLE_CATEGORY_ICON_KEYS = [
+  { key: "wrench", label: "Cheie / Scule" },
+  { key: "camera", label: "Cameră Foto/Video" },
+  { key: "tent", label: "Cort / Camping" },
+  { key: "party-popper", label: "Petrecere / Evenimente" },
+  { key: "gamepad-2", label: "Gamepad / Gaming" },
+  { key: "shirt", label: "Vestimentație / Ocazii" },
+  { key: "bike", label: "Bicicletă / Sport" },
+  { key: "package", label: "Pachet / Altele" },
+  { key: "car", label: "Auto / Mobilitate" },
+  { key: "home", label: "Casă & Grădină" },
+  { key: "music", label: "Muzică & Audio" },
+  { key: "laptop", label: "IT & Laptopuri" },
+  { key: "hammer", label: "Construcții & Renovări" },
+  { key: "sparkles", label: "Curățenie & Îngrijire" },
+  { key: "dumbbell", label: "Fitness & Antrenament" },
+  { key: "briefcase", label: "Office & Business" },
+] as const;
+
+export type CategoryIconKey = (typeof AVAILABLE_CATEGORY_ICON_KEYS)[number]["key"];
+
 export interface CategoryOption {
   slug: CategorySlug;
   code: string;
   label: string;
   description: string;
+  icon_key: CategoryIconKey;
 }
 
 /**
- * Lista completă de categorii disponibile în catalogul RentA.
+ * Lista completă de categorii implicite (fallback) din catalogul RentA.
  */
 export const LISTING_CATEGORIES: readonly CategoryOption[] = [
   {
@@ -30,48 +56,56 @@ export const LISTING_CATEGORIES: readonly CategoryOption[] = [
     code: "#CAT-01",
     label: "Scule & Unelte Bricolaj",
     description: "Bormașini, rotopercutoare, polizoare, scări, compresoare, aparate de sudură",
+    icon_key: "wrench",
   },
   {
     slug: "foto-video",
     code: "#CAT-02",
     label: "Foto, Video & Audio",
     description: "Aparate mirrorless/DSLR, obiective, lumini studio, microfoane, drone",
+    icon_key: "camera",
   },
   {
     slug: "camping-outdoor",
     code: "#CAT-03",
     label: "Camping & Outdoor",
     description: "Corturi, saci de dormit, lăzi frigorifice, suporturi auto/bicicletă",
+    icon_key: "tent",
   },
   {
     slug: "evenimente-party",
     code: "#CAT-04",
     label: "Evenimente & Party",
     description: "Boxe active, proiectoare, mașini de fum, pavilioane, mese pliante",
+    icon_key: "party-popper",
   },
   {
     slug: "electronice",
     code: "#CAT-05",
     label: "Electronice & Gaming",
     description: "Console PS5/Xbox, ochelari VR, proiectoare 4K, stații de energie portabile",
+    icon_key: "gamepad-2",
   },
   {
     slug: "vestimentar",
     code: "#CAT-06",
     label: "Vestimentar & Ocazii",
     description: "Costume de gală, smochinguri, rochii de eveniment, echipamente tematice",
+    icon_key: "shirt",
   },
   {
     slug: "sport-timp-liber",
     code: "#CAT-07",
     label: "Sport & Timp Liber",
     description: "Biciclete, plăci SUP/caiac, echipament schi/snowboard, role",
+    icon_key: "bike",
   },
   {
     slug: "altele",
     code: "#CAT-08",
     label: "Alte Echipamente",
     description: "Aparate de curățat cu abur/presiune, dezumidificatoare, instrumente muzicale",
+    icon_key: "package",
   },
 ] as const;
 

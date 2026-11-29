@@ -4,7 +4,12 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Trash2, X } from "lucide-react";
 import { LISTING_CATEGORIES } from "@/lib/constants/categories";
-import { RENTA_CITIES, type ListingWithDetails } from "@/lib/types/database";
+import {
+  RENTA_CITIES,
+  type ListingWithDetails,
+  type PlatformCategory,
+  type PlatformCity,
+} from "@/lib/types/database";
 import {
   createListingAction,
   updateListingAction,
@@ -24,15 +29,46 @@ interface ListingFormProps {
   defaultCity?: string;
   mode?: "create" | "edit";
   initialListing?: ListingWithDetails;
+  /** Categorii active din DB (`getActiveTaxonomy()`), cu fallback la `LISTING_CATEGORIES`. */
+  categories?: readonly Pick<PlatformCategory, "slug" | "code" | "label">[];
+  /** Orașe active din DB (`getActiveTaxonomy()`), cu fallback la `RENTA_CITIES`. */
+  cities?: readonly (string | Pick<PlatformCity, "name">)[];
 }
 
 export function ListingForm({
   defaultCity = "București",
   mode = "create",
   initialListing,
+  categories,
+  cities,
 }: ListingFormProps) {
   const router = useRouter();
   const isEdit = mode === "edit" && Boolean(initialListing);
+
+  const baseCategories =
+    categories && categories.length > 0 ? categories : LISTING_CATEGORIES;
+  const categoryOptions =
+    initialListing?.category &&
+    !baseCategories.some((c) => c.slug === initialListing.category)
+      ? [
+          ...baseCategories,
+          {
+            slug: initialListing.category,
+            code: "#CAT-ARH",
+            label: initialListing.category,
+          },
+        ]
+      : baseCategories;
+
+  const baseCities: readonly string[] =
+    cities && cities.length > 0
+      ? cities.map((c) => (typeof c === "string" ? c : c.name))
+      : RENTA_CITIES;
+  const selectedInitialCity = initialListing?.city ?? defaultCity;
+  const cityOptions =
+    selectedInitialCity && !baseCities.includes(selectedInitialCity)
+      ? [...baseCities, selectedInitialCity]
+      : baseCities;
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -166,12 +202,12 @@ export function ListingForm({
             required
             defaultValue={
               initialListing?.category ??
-              LISTING_CATEGORIES[0]?.slug ??
+              categoryOptions[0]?.slug ??
               "scule-unelte"
             }
             className="catalog-input"
           >
-            {LISTING_CATEGORIES.map((cat) => (
+            {categoryOptions.map((cat) => (
               <option key={cat.slug} value={cat.slug}>
                 {cat.code} — {cat.label}
               </option>
@@ -190,10 +226,10 @@ export function ListingForm({
             id="city"
             name="city"
             required
-            defaultValue={initialListing?.city ?? defaultCity}
+            defaultValue={selectedInitialCity}
             className="catalog-input"
           >
-            {RENTA_CITIES.map((city) => (
+            {cityOptions.map((city) => (
               <option key={city} value={city}>
                 {city}
               </option>

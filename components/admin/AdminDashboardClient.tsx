@@ -16,19 +16,26 @@ import {
   Download,
   ExternalLink,
   Eye,
+  EyeOff,
   FileText,
+  Info,
   LayoutDashboard,
   MapPin,
   Package,
   PauseCircle,
+  Pencil,
   Phone,
+  Plus,
   RefreshCw,
+  Save,
   ScrollText,
   Search,
   Send,
   ShieldAlert,
   ShieldCheck,
   Star,
+  Tags,
+  Trash2,
   TrendingUp,
   User,
   Users,
@@ -37,13 +44,22 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  adminDeleteCategoryAction,
+  adminDeleteCityAction,
   adminForceBookingStatusAction,
   adminModerateListingAction,
   adminResolveDisputeAction,
+  adminSaveCategoryAction,
+  adminSaveCityAction,
   adminSendSystemNotificationAction,
   adminSetUserRoleAction,
   adminVerifyCompanyAction,
 } from "@/app/actions/admin";
+import {
+  AVAILABLE_CATEGORY_ICON_KEYS,
+  type CategoryIconKey,
+} from "@/lib/constants/categories";
+import { getCategoryIconComponent } from "@/lib/constants/category-icons";
 import type {
   AdminBreakdownItem,
   AdminDashboardData,
@@ -55,6 +71,8 @@ import type {
   ListingReportStatus,
   ListingStatus,
   PaymentStatus,
+  PlatformCategory,
+  PlatformCity,
   UserRole,
 } from "@/lib/types/database";
 
@@ -85,6 +103,7 @@ type AdminTab =
   | "listings"
   | "bookings"
   | "moderation"
+  | "taxonomy"
   | "audit";
 
 type UserFilterSegment = "all" | "individual" | "company" | "admins";
@@ -324,6 +343,25 @@ function todayStamp(): string {
 }
 
 /**
+ * Convertește o denumire de categorie românească într-un slug URL sigur
+ * (elimină diacriticele ă/â/î/ș/ț, convertește la lowercase și înlocuiește
+ * spațiile/simbolurile cu cratimă). Analog unui helper static `StringUtils.slugify` în Java.
+ */
+function slugifyRo(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[ăâ]/g, "a")
+    .replace(/î/g, "i")
+    .replace(/[șş]/g, "s")
+    .replace(/[țţ]/g, "t")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+}
+
+/**
  * Card reutilizabil pentru cele 3 diagrame de distribuție (CSS Progress Bars)
  * din tab-ul Overview.
  */
@@ -419,6 +457,31 @@ export function AdminDashboardClient({
   const [notifyBody, setNotifyBody] = useState("");
   const [notifyUrl, setNotifyUrl] = useState("");
 
+  // Stări pentru gestionarea dinamică a Categoriilor (v1.5.0)
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(
+    null
+  );
+  const [catLabel, setCatLabel] = useState("");
+  const [catSlug, setCatSlug] = useState("");
+  const [catSlugManual, setCatSlugManual] = useState(false);
+  const [catDescription, setCatDescription] = useState("");
+  const [catSortOrder, setCatSortOrder] = useState("90");
+  const [catIconKey, setCatIconKey] = useState<CategoryIconKey>("package");
+  const [catIsActive, setCatIsActive] = useState(true);
+  const [confirmDeleteCatId, setConfirmDeleteCatId] = useState<string | null>(
+    null
+  );
+
+  // Stări pentru gestionarea dinamică a Orașelor (v1.5.0)
+  const [editingCityId, setEditingCityId] = useState<string | null>(null);
+  const [cityName, setCityName] = useState("");
+  const [cityCounty, setCityCounty] = useState("");
+  const [citySortOrder, setCitySortOrder] = useState("90");
+  const [cityIsActive, setCityIsActive] = useState(true);
+  const [confirmDeleteCityId, setConfirmDeleteCityId] = useState<string | null>(
+    null
+  );
+
   // Sincronizăm starea locală când Server Component-ul trimite date noi după `router.refresh()`
   useEffect(() => {
     setData(initialData);
@@ -436,7 +499,10 @@ export function AdminDashboardClient({
     disputes = [],
     reports = [],
     auditLogs = [],
+    categories = [],
+    cities = [],
     migrationMissing,
+    taxonomyMigrationMissing,
   } = data;
 
   const openModerationCount = kpis.openDisputes + kpis.openReports;
@@ -774,6 +840,309 @@ export function AdminDashboardClient({
     }
   }
 
+  // --- Handlere Taxonomie Dinamică (v1.5.0): Categorii & Orașe ---
+  function resetCategoryForm() {
+    setEditingCategoryId(null);
+    setCatLabel("");
+    setCatSlug("");
+    setCatSlugManual(false);
+    setCatDescription("");
+    setCatSortOrder("90");
+    setCatIconKey("package");
+    setCatIsActive(true);
+  }
+
+  function startEditCategory(cat: PlatformCategory) {
+    setEditingCategoryId(cat.id);
+    setCatLabel(cat.label);
+    setCatSlug(cat.slug);
+    setCatSlugManual(true);
+    setCatDescription(cat.description ?? "");
+    setCatSortOrder(String(cat.sort_order ?? 90));
+    const validIcon = AVAILABLE_CATEGORY_ICON_KEYS.some(
+      (item) => item.key === cat.icon_key
+    )
+      ? (cat.icon_key as CategoryIconKey)
+      : "package";
+    setCatIconKey(validIcon);
+    setCatIsActive(Boolean(cat.is_active));
+    setConfirmDeleteCatId(null);
+  }
+
+  async function handleSaveCategory(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanLabel = catLabel.trim();
+    const cleanSlug = (catSlug.trim() || slugifyRo(cleanLabel)).toLowerCase();
+
+    if (cleanLabel.length < 2) {
+      setFeedback({
+        type: "error",
+        text: "Denumirea categoriei trebuie să aibă cel puțin 2 caractere.",
+      });
+      return;
+    }
+
+    if (cleanSlug.length < 2) {
+      setFeedback({
+        type: "error",
+        text: "Slug-ul URL al categoriei trebuie să aibă cel puțin 2 caractere.",
+      });
+      return;
+    }
+
+    setBusyKey(editingCategoryId ? `cat:save:${editingCategoryId}` : "cat:create");
+    setFeedback(null);
+    try {
+      const parsedOrder = Number.parseInt(catSortOrder, 10);
+      const res = await adminSaveCategoryAction({
+        id: editingCategoryId,
+        slug: cleanSlug,
+        label: cleanLabel,
+        description: catDescription.trim(),
+        icon_key: catIconKey,
+        sort_order: Number.isFinite(parsedOrder) ? parsedOrder : 90,
+        is_active: catIsActive,
+      });
+
+      if (res.success || res.ok) {
+        setFeedback({
+          type: "success",
+          text:
+            res.message ||
+            (editingCategoryId
+              ? "Categoria a fost actualizată."
+              : "Categoria a fost adăugată."),
+        });
+        resetCategoryForm();
+        router.refresh();
+      } else {
+        setFeedback({
+          type: "error",
+          text:
+            res.error ||
+            res.message ||
+            "Nu am putut salva categoria selectată.",
+        });
+      }
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "A apărut o eroare neașteptată la salvarea categoriei.",
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleToggleCategoryActive(cat: PlatformCategory) {
+    setBusyKey(`cat:toggle:${cat.id}`);
+    setFeedback(null);
+    try {
+      const res = await adminSaveCategoryAction({
+        id: cat.id,
+        slug: cat.slug,
+        label: cat.label,
+        description: cat.description,
+        icon_key: cat.icon_key,
+        sort_order: cat.sort_order,
+        is_active: !cat.is_active,
+      });
+
+      if (res.success || res.ok) {
+        setFeedback({
+          type: "success",
+          text: !cat.is_active
+            ? `Categoria „${cat.label}” a fost activată în dropdown-uri.`
+            : `Categoria „${cat.label}” a fost ascunsă din dropdown-uri.`,
+        });
+        router.refresh();
+      } else {
+        setFeedback({
+          type: "error",
+          text:
+            res.error ||
+            res.message ||
+            "Nu am putut actualiza vizibilitatea categoriei.",
+        });
+      }
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "A apărut o eroare neașteptată la schimbarea statusului categoriei.",
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleDeleteCategory(categoryId: string) {
+    setBusyKey(`cat:delete:${categoryId}`);
+    setFeedback(null);
+    try {
+      const res = await adminDeleteCategoryAction(categoryId);
+      if (res.success || res.ok) {
+        setFeedback({
+          type: "success",
+          text: res.message || "Categoria a fost procesată.",
+        });
+        setConfirmDeleteCatId(null);
+        if (editingCategoryId === categoryId) {
+          resetCategoryForm();
+        }
+        router.refresh();
+      } else {
+        setFeedback({
+          type: "error",
+          text: res.error || res.message || "Nu am putut șterge categoria.",
+        });
+      }
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "A apărut o eroare neașteptată la ștergerea categoriei.",
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  function resetCityForm() {
+    setEditingCityId(null);
+    setCityName("");
+    setCityCounty("");
+    setCitySortOrder("90");
+    setCityIsActive(true);
+  }
+
+  function startEditCity(city: PlatformCity) {
+    setEditingCityId(city.id);
+    setCityName(city.name);
+    setCityCounty(city.county ?? "");
+    setCitySortOrder(String(city.sort_order ?? 90));
+    setCityIsActive(Boolean(city.is_active));
+    setConfirmDeleteCityId(null);
+  }
+
+  async function handleSaveCity(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanName = cityName.trim();
+    if (cleanName.length < 2) {
+      setFeedback({
+        type: "error",
+        text: "Numele orașului trebuie să aibă cel puțin 2 caractere.",
+      });
+      return;
+    }
+
+    setBusyKey(editingCityId ? `city:save:${editingCityId}` : "city:create");
+    setFeedback(null);
+    try {
+      const parsedOrder = Number.parseInt(citySortOrder, 10);
+      const res = await adminSaveCityAction({
+        id: editingCityId,
+        name: cleanName,
+        county: cityCounty.trim() || null,
+        sort_order: Number.isFinite(parsedOrder) ? parsedOrder : 90,
+        is_active: cityIsActive,
+      });
+
+      if (res.success || res.ok) {
+        setFeedback({
+          type: "success",
+          text:
+            res.message ||
+            (editingCityId
+              ? "Orașul a fost actualizat."
+              : "Orașul a fost adăugat."),
+        });
+        resetCityForm();
+        router.refresh();
+      } else {
+        setFeedback({
+          type: "error",
+          text: res.error || res.message || "Nu am putut salva orașul.",
+        });
+      }
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "A apărut o eroare neașteptată la salvarea orașului.",
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleToggleCityActive(city: PlatformCity) {
+    setBusyKey(`city:toggle:${city.id}`);
+    setFeedback(null);
+    try {
+      const res = await adminSaveCityAction({
+        id: city.id,
+        name: city.name,
+        county: city.county,
+        sort_order: city.sort_order,
+        is_active: !city.is_active,
+      });
+
+      if (res.success || res.ok) {
+        setFeedback({
+          type: "success",
+          text: !city.is_active
+            ? `Orașul „${city.name}” a fost activat în dropdown-uri.`
+            : `Orașul „${city.name}” a fost ascuns din dropdown-uri.`,
+        });
+        router.refresh();
+      } else {
+        setFeedback({
+          type: "error",
+          text:
+            res.error ||
+            res.message ||
+            "Nu am putut actualiza vizibilitatea orașului.",
+        });
+      }
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "A apărut o eroare neașteptată la schimbarea statusului orașului.",
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleDeleteCity(cityId: string) {
+    setBusyKey(`city:delete:${cityId}`);
+    setFeedback(null);
+    try {
+      const res = await adminDeleteCityAction(cityId);
+      if (res.success || res.ok) {
+        setFeedback({
+          type: "success",
+          text: res.message || "Orașul a fost procesat.",
+        });
+        setConfirmDeleteCityId(null);
+        if (editingCityId === cityId) {
+          resetCityForm();
+        }
+        router.refresh();
+      } else {
+        setFeedback({
+          type: "error",
+          text: res.error || res.message || "Nu am putut șterge orașul.",
+        });
+      }
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "A apărut o eroare neașteptată la ștergerea orașului.",
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
   // --- Export CSV Helpers ---
   function handleExportUsersCsv() {
     exportRowsToCsv(
@@ -918,6 +1287,11 @@ export function AdminDashboardClient({
       icon: ShieldAlert,
       badge: openModerationCount > 0 ? openModerationCount : undefined,
       badgeAlert: openModerationCount > 0,
+    },
+    {
+      id: "taxonomy",
+      label: `Categorii & Orașe (${categories.length + cities.length})`,
+      icon: Tags,
     },
     {
       id: "audit",
@@ -2670,7 +3044,710 @@ export function AdminDashboardClient({
           )}
 
           {/* ==============================================================
-              TAB 6: AUDIT LOG (Căutare instantă + Jurnal cronologic)
+              TAB 6: CATEGORII & ORAȘE (Taxonomie Dinamică v1.5.0)
+              ============================================================== */}
+          {activeTab === "taxonomy" && (
+            <div className="space-y-6">
+              {/* Banner informativ dacă Migrația 010 nu a fost rulată încă în Supabase */}
+              {taxonomyMigrationMissing && (
+                <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 sm:p-5 space-y-2">
+                  <div className="flex items-center gap-2 text-amber-900 font-display font-bold text-sm">
+                    <Info
+                      className="w-4 h-4 shrink-0 text-amber-700"
+                      strokeWidth={1.8}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Mod de previzualizare (date implicite active)
+                    </span>
+                  </div>
+                  <p className="text-xs text-amber-900/90 leading-relaxed">
+                    Pentru a salva modificări persistente pe categorii și orașe,
+                    rulează fișierul{" "}
+                    <code className="font-mono font-semibold bg-white/80 px-1.5 py-0.5 rounded border border-amber-200">
+                      supabase/migrations/010_dynamic_taxonomy.sql
+                    </code>{" "}
+                    în Supabase SQL Editor.
+                  </p>
+                </div>
+              )}
+
+              {/* Grid responsiv pe 2 secțiuni: Stânga Categorii (7 col) | Dreapta Orașe (5 col) */}
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                {/* ============================================================
+                    SECȚIUNEA A: CATEGORII PLATFORMĂ
+                    ============================================================ */}
+                <section className="xl:col-span-7 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-ink flex items-center gap-2">
+                        <Tags
+                          className="w-4 h-4 text-ochre shrink-0"
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                        <span>Categorii Platformă ({categories.length})</span>
+                      </h2>
+                      <p className="text-xs text-ink-muted mt-0.5">
+                        Categoriile active apar imediat în Homepage, Catalog și
+                        formularul de listare.
+                      </p>
+                    </div>
+                    {editingCategoryId && (
+                      <button
+                        type="button"
+                        onClick={resetCategoryForm}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors cursor-pointer"
+                      >
+                        <X
+                          className="w-3.5 h-3.5 shrink-0"
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                        <span>Anulează editarea</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Formular Adăugare / Editare Categorie */}
+                  <form
+                    onSubmit={handleSaveCategory}
+                    className="bg-slate-50/70 border border-slate-200/90 rounded-2xl p-4 sm:p-5 space-y-4"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-ink font-display">
+                        {editingCategoryId
+                          ? "Editează categoria selectată"
+                          : "Adaugă o categorie nouă"}
+                      </span>
+                      {editingCategoryId && (
+                        <span className="font-mono text-[11px] text-ochre bg-ochre-light px-2 py-0.5 rounded-md font-semibold">
+                          Mod editare
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="admin-cat-label"
+                          className="block text-xs font-semibold text-ink"
+                        >
+                          Denumire categorie *
+                        </label>
+                        <input
+                          id="admin-cat-label"
+                          type="text"
+                          required
+                          minLength={2}
+                          maxLength={80}
+                          value={catLabel}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCatLabel(val);
+                            if (!editingCategoryId && !catSlugManual) {
+                              setCatSlug(slugifyRo(val));
+                            }
+                          }}
+                          placeholder="Ex: Auto & Remorci"
+                          className="catalog-input text-xs py-2 bg-white"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="admin-cat-slug"
+                          className="block text-xs font-semibold text-ink"
+                        >
+                          Slug URL *
+                        </label>
+                        <input
+                          id="admin-cat-slug"
+                          type="text"
+                          required
+                          minLength={2}
+                          maxLength={60}
+                          value={catSlug}
+                          onChange={(e) => {
+                            setCatSlugManual(true);
+                            setCatSlug(e.target.value.toLowerCase());
+                          }}
+                          placeholder="Ex: auto-remorci"
+                          className="catalog-input text-xs py-2 font-mono bg-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                      <div className="sm:col-span-9 space-y-1">
+                        <label
+                          htmlFor="admin-cat-desc"
+                          className="block text-xs font-semibold text-ink"
+                        >
+                          Descriere scurtă
+                        </label>
+                        <input
+                          id="admin-cat-desc"
+                          type="text"
+                          maxLength={400}
+                          value={catDescription}
+                          onChange={(e) => setCatDescription(e.target.value)}
+                          placeholder="Ex: Remorci auto, platforme, portbagaje plafon, suporți biciclete"
+                          className="catalog-input text-xs py-2 bg-white"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-3 space-y-1">
+                        <label
+                          htmlFor="admin-cat-order"
+                          className="block text-xs font-semibold text-ink"
+                        >
+                          Ordine afișare
+                        </label>
+                        <input
+                          id="admin-cat-order"
+                          type="number"
+                          value={catSortOrder}
+                          onChange={(e) => setCatSortOrder(e.target.value)}
+                          placeholder="90"
+                          className="catalog-input text-xs py-2 font-mono bg-white"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Selector Vizual de Iconiță (16 iconițe lucide-react) */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-ink">
+                          Iconiță categorie
+                        </span>
+                        <span className="font-mono text-[11px] text-ink-muted">
+                          Selectată: {catIconKey}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                        {AVAILABLE_CATEGORY_ICON_KEYS.map((item) => {
+                          const IconComp = getCategoryIconComponent(item.key);
+                          const isSelected = catIconKey === item.key;
+                          return (
+                            <button
+                              key={item.key}
+                              type="button"
+                              onClick={() => setCatIconKey(item.key)}
+                              title={item.label}
+                              aria-label={item.label}
+                              aria-pressed={isSelected}
+                              className={`h-10 rounded-xl border flex items-center justify-center transition-all cursor-pointer ${
+                                isSelected
+                                  ? "border-emerald-500 bg-emerald-50 text-emerald-700 ring-2 ring-emerald-500/20 shadow-2xs"
+                                  : "border-slate-200 bg-white text-ink-muted hover:text-ink hover:border-slate-300"
+                              }`}
+                            >
+                              <IconComp
+                                className="w-4 h-4 shrink-0"
+                                strokeWidth={1.8}
+                                aria-hidden="true"
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={catIsActive}
+                          onChange={(e) => setCatIsActive(e.target.checked)}
+                          className="w-4 h-4 rounded border-slate-300 accent-ochre cursor-pointer"
+                        />
+                        <span>Activă în dropdown-uri</span>
+                      </label>
+
+                      <div className="flex items-center gap-2">
+                        {editingCategoryId && (
+                          <button
+                            type="button"
+                            onClick={resetCategoryForm}
+                            className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors cursor-pointer"
+                          >
+                            Anulează editarea
+                          </button>
+                        )}
+                        <button
+                          type="submit"
+                          disabled={
+                            busyKey === "cat:create" ||
+                            busyKey === `cat:save:${editingCategoryId}`
+                          }
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          {editingCategoryId ? (
+                            <Save
+                              className="w-3.5 h-3.5 shrink-0"
+                              strokeWidth={1.8}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Plus
+                              className="w-3.5 h-3.5 shrink-0"
+                              strokeWidth={1.8}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>
+                            {editingCategoryId
+                              ? "Salvează categoria"
+                              : "Adaugă categorie"}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+
+                  {/* Lista categoriilor existente */}
+                  <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden divide-y divide-slate-100">
+                    {categories.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-ink-muted">
+                        Nu există categorii definite încă.
+                      </div>
+                    ) : (
+                      categories.map((cat) => {
+                        const CatIcon = getCategoryIconComponent(cat.icon_key);
+                        const isEditing = editingCategoryId === cat.id;
+                        const isBusy =
+                          busyKey === `cat:toggle:${cat.id}` ||
+                          busyKey === `cat:delete:${cat.id}`;
+                        const isConfirmingDelete =
+                          confirmDeleteCatId === cat.id;
+
+                        return (
+                          <div
+                            key={cat.id}
+                            className={`p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                              isEditing ? "bg-emerald-50/40" : "hover:bg-slate-50/60"
+                            }`}
+                          >
+                            <div className="flex items-start gap-3 min-w-0">
+                              <div
+                                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                                  cat.is_active
+                                    ? "bg-ochre-light text-ochre"
+                                    : "bg-slate-100 text-ink-muted"
+                                }`}
+                              >
+                                <CatIcon
+                                  className="w-4 h-4"
+                                  strokeWidth={1.8}
+                                  aria-hidden="true"
+                                />
+                              </div>
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-display font-bold text-sm text-ink truncate">
+                                    {cat.label}
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-semibold ${
+                                      cat.is_active
+                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                        : "bg-slate-100 text-ink-muted border-slate-200"
+                                    }`}
+                                  >
+                                    {cat.is_active ? "Activă" : "Ascunsă"}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-ink-muted">
+                                  <span>/{cat.slug}</span>
+                                  <span>&middot;</span>
+                                  <span>Ordine: {cat.sort_order}</span>
+                                </div>
+                                {cat.description && (
+                                  <p className="text-xs text-ink-muted line-clamp-1">
+                                    {cat.description}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => startEditCategory(cat)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-ink text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                              >
+                                <Pencil
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  strokeWidth={1.8}
+                                  aria-hidden="true"
+                                />
+                                <span>Editează</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleToggleCategoryActive(cat)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-ink text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                              >
+                                {cat.is_active ? (
+                                  <>
+                                    <EyeOff
+                                      className="w-3.5 h-3.5 shrink-0 text-amber-600"
+                                      strokeWidth={1.8}
+                                      aria-hidden="true"
+                                    />
+                                    <span>Ascunde</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye
+                                      className="w-3.5 h-3.5 shrink-0 text-emerald-600"
+                                      strokeWidth={1.8}
+                                      aria-hidden="true"
+                                    />
+                                    <span>Activează</span>
+                                  </>
+                                )}
+                              </button>
+
+                              {isConfirmingDelete ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleDeleteCategory(cat.id)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                                  >
+                                    Confirmă
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => setConfirmDeleteCatId(null)}
+                                    className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-ink text-xs font-semibold transition-colors cursor-pointer"
+                                  >
+                                    Nu
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => setConfirmDeleteCatId(cat.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                                >
+                                  <Trash2
+                                    className="w-3.5 h-3.5 shrink-0"
+                                    strokeWidth={1.8}
+                                    aria-hidden="true"
+                                  />
+                                  <span>Șterge</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </section>
+
+                {/* ============================================================
+                    SECȚIUNEA B: ORAȘE DISPONIBILE
+                    ============================================================ */}
+                <section className="xl:col-span-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-ink flex items-center gap-2">
+                        <MapPin
+                          className="w-4 h-4 text-ochre shrink-0"
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                        <span>Orașe Disponibile ({cities.length})</span>
+                      </h2>
+                      <p className="text-xs text-ink-muted mt-0.5">
+                        Orașele active sunt disponibile în căutare, catalog,
+                        profil și listarea obiectelor.
+                      </p>
+                    </div>
+                    {editingCityId && (
+                      <button
+                        type="button"
+                        onClick={resetCityForm}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors cursor-pointer"
+                      >
+                        <X
+                          className="w-3.5 h-3.5 shrink-0"
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                        <span>Anulează</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Formular Adăugare / Editare Oraș */}
+                  <form
+                    onSubmit={handleSaveCity}
+                    className="bg-slate-50/70 border border-slate-200/90 rounded-2xl p-4 sm:p-5 space-y-4"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-ink font-display">
+                        {editingCityId
+                          ? "Editează orașul selectat"
+                          : "Adaugă un oraș nou"}
+                      </span>
+                      {editingCityId && (
+                        <span className="font-mono text-[11px] text-ochre bg-ochre-light px-2 py-0.5 rounded-md font-semibold">
+                          Mod editare
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="admin-city-name"
+                          className="block text-xs font-semibold text-ink"
+                        >
+                          Nume oraș *
+                        </label>
+                        <input
+                          id="admin-city-name"
+                          type="text"
+                          required
+                          minLength={2}
+                          maxLength={60}
+                          value={cityName}
+                          onChange={(e) => setCityName(e.target.value)}
+                          placeholder="Ex: Alba Iulia"
+                          className="catalog-input text-xs py-2 bg-white"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="admin-city-county"
+                          className="block text-xs font-semibold text-ink"
+                        >
+                          Județ (opțional)
+                        </label>
+                        <input
+                          id="admin-city-county"
+                          type="text"
+                          maxLength={60}
+                          value={cityCounty}
+                          onChange={(e) => setCityCounty(e.target.value)}
+                          placeholder="Ex: Alba"
+                          className="catalog-input text-xs py-2 bg-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="admin-city-order"
+                          className="block text-xs font-semibold text-ink"
+                        >
+                          Ordine afișare
+                        </label>
+                        <input
+                          id="admin-city-order"
+                          type="number"
+                          value={citySortOrder}
+                          onChange={(e) => setCitySortOrder(e.target.value)}
+                          placeholder="90"
+                          className="catalog-input text-xs py-2 font-mono bg-white"
+                        />
+                      </div>
+
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer select-none pb-2">
+                        <input
+                          type="checkbox"
+                          checked={cityIsActive}
+                          onChange={(e) => setCityIsActive(e.target.checked)}
+                          className="w-4 h-4 rounded border-slate-300 accent-ochre cursor-pointer"
+                        />
+                        <span>Activ în dropdown-uri</span>
+                      </label>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      {editingCityId && (
+                        <button
+                          type="button"
+                          onClick={resetCityForm}
+                          className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors cursor-pointer"
+                        >
+                          Anulează editarea
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={
+                          busyKey === "city:create" ||
+                          busyKey === `city:save:${editingCityId}`
+                        }
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        {editingCityId ? (
+                          <Save
+                            className="w-3.5 h-3.5 shrink-0"
+                            strokeWidth={1.8}
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Plus
+                            className="w-3.5 h-3.5 shrink-0"
+                            strokeWidth={1.8}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>
+                          {editingCityId ? "Salvează orașul" : "Adaugă oraș"}
+                        </span>
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Lista orașelor existente */}
+                  <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden divide-y divide-slate-100">
+                    {cities.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-ink-muted">
+                        Nu există orașe definite încă.
+                      </div>
+                    ) : (
+                      cities.map((city) => {
+                        const isEditing = editingCityId === city.id;
+                        const isBusy =
+                          busyKey === `city:toggle:${city.id}` ||
+                          busyKey === `city:delete:${city.id}`;
+                        const isConfirmingDelete =
+                          confirmDeleteCityId === city.id;
+
+                        return (
+                          <div
+                            key={city.id}
+                            className={`p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                              isEditing ? "bg-emerald-50/40" : "hover:bg-slate-50/60"
+                            }`}
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-display font-bold text-sm text-ink truncate">
+                                  {city.name}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-semibold ${
+                                    city.is_active
+                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                      : "bg-slate-100 text-ink-muted border-slate-200"
+                                  }`}
+                                >
+                                  {city.is_active ? "Activ" : "Ascuns"}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-ink-muted">
+                                <span>{city.county || "Fără județ"}</span>
+                                <span>&middot;</span>
+                                <span>Ordine: {city.sort_order}</span>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => startEditCity(city)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-ink text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                              >
+                                <Pencil
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  strokeWidth={1.8}
+                                  aria-hidden="true"
+                                />
+                                <span>Editează</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleToggleCityActive(city)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-ink text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                              >
+                                {city.is_active ? (
+                                  <>
+                                    <EyeOff
+                                      className="w-3.5 h-3.5 shrink-0 text-amber-600"
+                                      strokeWidth={1.8}
+                                      aria-hidden="true"
+                                    />
+                                    <span>Ascunde</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye
+                                      className="w-3.5 h-3.5 shrink-0 text-emerald-600"
+                                      strokeWidth={1.8}
+                                      aria-hidden="true"
+                                    />
+                                    <span>Activează</span>
+                                  </>
+                                )}
+                              </button>
+
+                              {isConfirmingDelete ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleDeleteCity(city.id)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                                  >
+                                    Confirmă
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => setConfirmDeleteCityId(null)}
+                                    className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-ink text-xs font-semibold transition-colors cursor-pointer"
+                                  >
+                                    Nu
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => setConfirmDeleteCityId(city.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                                >
+                                  <Trash2
+                                    className="w-3.5 h-3.5 shrink-0"
+                                    strokeWidth={1.8}
+                                    aria-hidden="true"
+                                  />
+                                  <span>Șterge</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )}
+
+          {/* ==============================================================
+              TAB 7: AUDIT LOG (Căutare instantă + Jurnal cronologic)
               ============================================================== */}
           {activeTab === "audit" && (
             <div className="space-y-4">

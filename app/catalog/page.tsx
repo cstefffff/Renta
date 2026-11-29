@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getPaginatedPublicListingsAction } from "@/app/actions/listings";
+import { getActiveTaxonomy } from "@/lib/taxonomy/server";
 import { FilterBar, type FilterBarValues } from "@/components/catalog/FilterBar";
 import { EndlessCatalogGrid } from "@/components/catalog/EndlessCatalogGrid";
 import { getCategoryLabel } from "@/lib/constants/categories";
@@ -80,8 +81,16 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
     sort,
   };
 
-  const paginated = await getPaginatedPublicListingsAction(filters);
+  const [paginated, taxonomy] = await Promise.all([
+    getPaginatedPublicListingsAction(filters),
+    getActiveTaxonomy(),
+  ]);
   const { items: listings, totalCount } = paginated;
+  const { categories, cities } = taxonomy;
+  const activeCategoryLabel = category
+    ? categories.find((c) => c.slug === category)?.label ??
+      getCategoryLabel(category)
+    : "";
 
   // Cheie unică derivată din filtrele active pentru a reseta instant feed-ul Endless
   const filterKey = JSON.stringify([
@@ -109,7 +118,7 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
               {" "}
               în{" "}
               <span className="text-ochre font-semibold">
-                {getCategoryLabel(category)}
+                {activeCategoryLabel}
               </span>
             </>
           ) : null}
@@ -133,7 +142,11 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
       </header>
 
       {/* Bara Orizontală de Filtre cu Dropdown-uri Pill */}
-      <FilterBar values={filterBarValues} />
+      <FilterBar
+        values={filterBarValues}
+        categories={categories}
+        cities={cities}
+      />
 
       {/* Grila Endless Full-Width sau Empty State */}
       {listings.length === 0 ? (

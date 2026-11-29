@@ -83,7 +83,7 @@ export function TrustVerificationCard({
     try {
       const res = await requestPhoneOtpAction(phone.trim());
       if (!res.success) {
-        setOtpError(res.error || "Nu s-a putut trimite codul OTP.");
+        setOtpError(res.error || "Nu s-a putut trimite codul de confirmare.");
         return;
       }
 
@@ -95,10 +95,10 @@ export function TrustVerificationCard({
       }
       setOtpSuccess(
         res.message ||
-          "Codul OTP de 6 cifre a fost generat. Introdu-l mai jos pentru confirmare."
+          "Codul de confirmare de 6 cifre a fost generat. Introdu-l mai jos."
       );
     } catch {
-      setOtpError("Eroare la comunicarea cu serverul de verificare OTP.");
+      setOtpError("Eroare la comunicarea cu serverul de verificare.");
     } finally {
       setOtpBusy(false);
     }
@@ -113,7 +113,9 @@ export function TrustVerificationCard({
     try {
       const res = await verifyPhoneOtpAction(phone.trim(), otpCode.trim());
       if (!res.success) {
-        setOtpError(res.error || "Codul OTP introdus este invalid sau expirat.");
+        setOtpError(
+          res.error || "Codul de confirmare introdus este invalid sau expirat."
+        );
         return;
       }
 
@@ -126,7 +128,7 @@ export function TrustVerificationCard({
       );
       router.refresh();
     } catch {
-      setOtpError("Eroare la verificarea codului OTP.");
+      setOtpError("Eroare la verificarea codului de confirmare.");
     } finally {
       setOtpBusy(false);
     }
@@ -187,7 +189,7 @@ export function TrustVerificationCard({
             Încredere &amp; Siguranță
           </span>
           <h2 className="font-display text-lg font-bold text-ink mt-1">
-            Verificare Telefon &amp; Business (ANAF)
+            Verificare telefon &amp; firmă ANAF
           </h2>
         </div>
         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-ink-muted">
@@ -204,14 +206,14 @@ export function TrustVerificationCard({
             : "grid grid-cols-1 lg:grid-cols-2 gap-6"
         }
       >
-        {/* COLOANA STÂNGA — M12.1 Verificare Telefon (OTP SMS) */}
+        {/* COLOANA STÂNGA — Verificare telefon */}
         <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-5 flex flex-col justify-between gap-4">
           <div className="space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h3 className="flex items-center gap-2 font-display text-base font-bold text-ink">
                   <Phone className="w-4 h-4 text-ochre shrink-0" strokeWidth={1.8} aria-hidden="true" />
-                  <span>Verificare Telefon (OTP SMS)</span>
+                  <span>Verificare telefon</span>
                 </h3>
                 <p className="text-xs text-ink-muted mt-0.5">
                   Confirmă numărul tău de telefon pentru a debloca badge-ul de
@@ -232,7 +234,7 @@ export function TrustVerificationCard({
               )}
             </div>
 
-            {/* Formular Trimite Cod OTP */}
+            {/* Formular Trimite Cod de Confirmare */}
             <form onSubmit={handleRequestOtp} className="space-y-3">
               <div className="space-y-1">
                 <label
@@ -256,17 +258,17 @@ export function TrustVerificationCard({
                     disabled={otpBusy || !phone.trim()}
                     className="catalog-btn-primary shrink-0 whitespace-nowrap"
                   >
-                    {otpBusy ? "Se trimite..." : "Trimite Cod OTP"}
+                    {otpBusy ? "Se trimite..." : "Trimite cod"}
                   </button>
                 </div>
               </div>
             </form>
 
-            {/* Banner Cod Sandbox (când nu există provider SMS extern configurat) */}
+            {/* Banner Cod de Confirmare (când nu există provider SMS extern configurat) */}
             {otpRequested && devOtpCode && (
               <div className="rounded-xl border border-ochre/30 bg-ochre-light/70 p-3.5 text-xs text-ink space-y-1">
                 <div className="font-semibold text-ochre flex items-center justify-between gap-2">
-                  <span>Cod OTP Sandbox (Gratuit):</span>
+                  <span>Cod de confirmare:</span>
                   <span className="font-mono text-base font-extrabold tracking-widest bg-white px-2.5 py-0.5 rounded-md border border-ochre/30 text-ink">
                     {devOtpCode}
                   </span>
@@ -278,7 +280,7 @@ export function TrustVerificationCard({
               </div>
             )}
 
-            {/* Formular Confirmă Codul OTP */}
+            {/* Formular Confirmă Codul */}
             {otpRequested && (
               <form
                 onSubmit={handleVerifyOtp}
@@ -288,7 +290,7 @@ export function TrustVerificationCard({
                   htmlFor="trust-otp-code"
                   className="block text-xs font-semibold text-ink"
                 >
-                  Introdu codul OTP de 6 cifre
+                  Introdu codul de confirmare (6 cifre)
                 </label>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
@@ -309,7 +311,7 @@ export function TrustVerificationCard({
                     disabled={otpBusy || otpCode.length < 6}
                     className="catalog-btn-primary shrink-0 whitespace-nowrap"
                   >
-                    {otpBusy ? "Se verifică..." : "Confirmă Codul OTP"}
+                    {otpBusy ? "Se verifică..." : "Confirmă codul"}
                   </button>
                 </div>
               </form>
@@ -334,14 +336,14 @@ export function TrustVerificationCard({
           </p>
         </div>
 
-        {/* COLOANA DREAPTA — M12.2 Verificare Firmă ANAF (CUI / KYB) */}
+        {/* COLOANA DREAPTA — Verificare firmă ANAF */}
         <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-5 flex flex-col justify-between gap-4">
           <div className="space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h3 className="flex items-center gap-2 font-display text-base font-bold text-ink">
                   <Building2 className="w-4 h-4 text-ochre shrink-0" strokeWidth={1.8} aria-hidden="true" />
-                  <span>Verificare Business ANAF (CUI)</span>
+                  <span>Verificare firmă ANAF</span>
                 </h3>
                 <p className="text-xs text-ink-muted mt-0.5">
                   Validare automată pentru conturile Business direct în

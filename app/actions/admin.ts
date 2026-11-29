@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { getFallbackTaxonomy } from "@/lib/taxonomy/server";
+import { CATEGORY_SLUG_REGEX } from "@/lib/validations/listings";
 import type {
   AccountType,
   ActionResponse,
@@ -28,6 +30,8 @@ import type {
   ListingStatus,
   ListingWithDetails,
   PaymentStatus,
+  PlatformCategory,
+  PlatformCity,
   Profile,
   UserRole,
 } from "@/lib/types/database";
@@ -57,6 +61,9 @@ const MIGRATION_008_MISSING_MESSAGE =
 
 const MIGRATION_009_MISSING_MESSAGE =
   "Funcțiile Super-Admin nu au fost create încă în Supabase. Rulează fișierul supabase/migrations/009_admin_super_controls.sql în Supabase SQL Editor și reîncearcă.";
+
+const MIGRATION_010_MISSING_MESSAGE =
+  "Tabelele și funcțiile de taxonomie dinamică (v1.5.0) nu au fost create încă în Supabase. Rulează fișierul supabase/migrations/010_dynamic_taxonomy.sql în Supabase SQL Editor și reîncearcă.";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -177,6 +184,8 @@ function buildEmptyAdminDashboardData(
     companies: [],
     reports: [],
     auditLogs: [],
+    categories: [],
+    cities: [],
   };
 }
 
@@ -222,6 +231,31 @@ function isMissingMigration009Error(
     msg.includes("admin_set_user_role") ||
     msg.includes("admin_force_booking_status") ||
     msg.includes("admin_send_system_notification")
+  );
+}
+
+/**
+ * Detectează lipsa tabelelor sau funcțiilor RPC din Migrația 010 (`010_dynamic_taxonomy.sql`).
+ */
+function isMissingMigration010Error(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = error.code ?? "";
+  const msg = (error.message ?? "").toLowerCase();
+  return (
+    code === "42P01" ||
+    code === "42883" ||
+    code === "PGRST202" ||
+    code === "PGRST205" ||
+    msg.includes("could not find the table") ||
+    msg.includes("could not find the function") ||
+    msg.includes("platform_categories") ||
+    msg.includes("platform_cities") ||
+    msg.includes("admin_upsert_category") ||
+    msg.includes("admin_delete_category") ||
+    msg.includes("admin_upsert_city") ||
+    msg.includes("admin_delete_city")
   );
 }
 
@@ -310,6 +344,8 @@ export async function getAdminDashboardDataAction(): Promise<AdminDashboardData>
     disputesRes,
     reportsRes,
     auditLogsRes,
+    categoriesRes,
+    citiesRes,
   ] = await Promise.all([
     supabase
       .from("profiles")
@@ -364,11 +400,58 @@ export async function getAdminDashboardDataAction(): Promise<AdminDashboardData>
       .select("id, admin_id, action, target_type, target_id, details, created_at")
       .order("created_at", { ascending: false })
       .limit(100),
+    supabase
+      .from("platform_categories")
+      .select(
+        "id, slug, code, label, description, icon_key, sort_order, is_active"
+      )
+      .order("sort_order", { ascending: true })
+      .order("label", { ascending: true }),
+    supabase
+      .from("platform_cities")
+      .select("id, name, county, sort_order, is_active")
+      .order("sort_order", { ascending: true })
+      .order("name", { ascending: true }),
   ]);
 
   const migrationMissing =
     isMissingMigration008Error(reportsRes.error) ||
     isMissingMigration008Error(auditLogsRes.error);
+
+  const taxonomyMigrationMissing =
+    isMissingMigration010Error(categoriesRes.error) ||
+    isMissingMigration010Error(citiesRes.error);
+
+  const fallbackTaxonomy = getFallbackTaxonomy();
+
+  const categories: PlatformCategory[] =
+    !taxonomyMigrationMissing &&
+    !categoriesRes.error &&
+    Array.isArray(categoriesRes.data)
+      ? categoriesRes.data.map((row) => ({
+          id: String(row.id),
+          slug: String(row.slug),
+          code: String(row.code ?? "#CAT-00"),
+          label: String(row.label ?? ""),
+          description: String(row.description ?? ""),
+          icon_key: String(row.icon_key ?? "package"),
+          sort_order: Number(row.sort_order ?? 100) || 0,
+          is_active: Boolean(row.is_active ?? true),
+        }))
+      : fallbackTaxonomy.categories;
+
+  const cities: PlatformCity[] =
+    !taxonomyMigrationMissing &&
+    !citiesRes.error &&
+    Array.isArray(citiesRes.data)
+      ? citiesRes.data.map((row) => ({
+          id: String(row.id),
+          name: String(row.name ?? ""),
+          county: row.county ? String(row.county) : null,
+          sort_order: Number(row.sort_order ?? 100) || 0,
+          is_active: Boolean(row.is_active ?? true),
+        }))
+      : fallbackTaxonomy.cities;
 
   // 1. Hartă de roluri din `public.profile_private` (fallback grațios "user" dacă Migrația 009 lipsește)
   const roleByUserId = new Map<string, UserRole>();
@@ -728,6 +811,7 @@ export async function getAdminDashboardDataAction(): Promise<AdminDashboardData>
     authorized: true,
     currentUserId: ctx.userId,
     ...(migrationMissing ? { migrationMissing: true } : {}),
+    ...(taxonomyMigrationMissing ? { taxonomyMigrationMissing: true } : {}),
     kpis: {
       totalUsers,
       personalUsers,
@@ -762,6 +846,8 @@ export async function getAdminDashboardDataAction(): Promise<AdminDashboardData>
     companies,
     reports,
     auditLogs,
+    categories,
+    cities,
   };
 }
 
@@ -1639,4 +1725,263 @@ export async function getAdminUserInspectionDataAction(
     invoices,
     auditLogs,
   };
+}
+
+/**
+ * ============================================================================
+ * TAXONOMIE DINAMICĂ ADMIN (`v1.5.0`) — Categorii & Orașe
+ * ============================================================================
+ * Analogie C / Java:
+ * - Echivalentul unui `TaxonomyAdminController` / `TaxonomyAdminService`
+ *   protejat cu `@PreAuthorize("hasRole('ADMIN')")`.
+ * - Fiecare mutație validează riguros input-ul pe server, apelează funcția
+ *   atomică SQL `SECURITY DEFINER` (care scrie automat și în `admin_audit_logs`),
+ *   iar la final invalidează cache-ul Next.js global prin `revalidatePath("/", "layout")`.
+ */
+
+/**
+ * 11. Creează sau actualizează o categorie în `public.platform_categories`
+ *     prin RPC-ul `admin_upsert_category`.
+ */
+export async function adminSaveCategoryAction(input: {
+  id?: string | null;
+  slug: string;
+  label: string;
+  description: string;
+  icon_key: string;
+  sort_order: number;
+  is_active: boolean;
+}): Promise<ActionResponse<{ id: string }>> {
+  const ctx = await requireAdminContext();
+  if (!ctx.supabase || !ctx.isAdmin) {
+    return errorResponse(ctx.error ?? "Acces interzis.");
+  }
+
+  const cleanId =
+    input.id && input.id.trim().length > 0 ? input.id.trim() : null;
+  if (cleanId && !UUID_REGEX.test(cleanId)) {
+    return errorResponse("Identificatorul categoriei este invalid.");
+  }
+
+  const cleanSlug = String(input.slug ?? "")
+    .trim()
+    .toLowerCase();
+  if (
+    cleanSlug.length < 2 ||
+    cleanSlug.length > 60 ||
+    !CATEGORY_SLUG_REGEX.test(cleanSlug)
+  ) {
+    return errorResponse(
+      "Slug-ul categoriei trebuie să aibă 2-60 caractere (doar litere mici, cifre și cratime)."
+    );
+  }
+
+  const cleanLabel = String(input.label ?? "").trim();
+  if (cleanLabel.length < 2 || cleanLabel.length > 80) {
+    return errorResponse(
+      "Numele categoriei trebuie să aibă între 2 și 80 de caractere."
+    );
+  }
+
+  const cleanDescription = String(input.description ?? "").trim();
+  if (cleanDescription.length > 400) {
+    return errorResponse(
+      "Descrierea categoriei nu poate depăși 400 de caractere."
+    );
+  }
+
+  const cleanIconKey = String(input.icon_key ?? "").trim() || "package";
+  const sortOrder = Number.isFinite(Number(input.sort_order))
+    ? Math.trunc(Number(input.sort_order))
+    : 100;
+  const isActive = Boolean(input.is_active);
+
+  const { data, error } = await ctx.supabase.rpc("admin_upsert_category", {
+    p_id: cleanId,
+    p_slug: cleanSlug,
+    p_label: cleanLabel,
+    p_description: cleanDescription,
+    p_icon_key: cleanIconKey,
+    p_sort_order: sortOrder,
+    p_is_active: isActive,
+  });
+
+  if (error) {
+    if (isMissingMigration010Error(error)) {
+      return errorResponse(MIGRATION_010_MISSING_MESSAGE);
+    }
+    if (error.code === "23505") {
+      return errorResponse(
+        `Există deja o categorie cu slug-ul "${cleanSlug}". Alege un slug unic.`
+      );
+    }
+    return errorResponse(
+      `Nu s-a putut salva categoria: ${error.message}`
+    );
+  }
+
+  revalidatePath("/", "layout");
+
+  return successResponse(
+    cleanId
+      ? `Categoria „${cleanLabel}” a fost actualizată.`
+      : `Categoria „${cleanLabel}” a fost adăugată în platformă.`,
+    { id: String(data ?? cleanId ?? "") }
+  );
+}
+
+/**
+ * 12. Șterge (sau dezactivează automat dacă are anunțuri) o categorie
+ *     prin RPC-ul `admin_delete_category`.
+ */
+export async function adminDeleteCategoryAction(
+  categoryId: string
+): Promise<ActionResponse<{ outcome: "deleted" | "disabled" }>> {
+  const ctx = await requireAdminContext();
+  if (!ctx.supabase || !ctx.isAdmin) {
+    return errorResponse(ctx.error ?? "Acces interzis.");
+  }
+
+  const cleanId = String(categoryId ?? "").trim();
+  if (!UUID_REGEX.test(cleanId)) {
+    return errorResponse("Identificatorul categoriei este invalid.");
+  }
+
+  const { data, error } = await ctx.supabase.rpc("admin_delete_category", {
+    p_id: cleanId,
+  });
+
+  if (error) {
+    if (isMissingMigration010Error(error)) {
+      return errorResponse(MIGRATION_010_MISSING_MESSAGE);
+    }
+    return errorResponse(
+      `Nu s-a putut șterge categoria: ${error.message}`
+    );
+  }
+
+  const outcome = data === "disabled" ? "disabled" : "deleted";
+
+  revalidatePath("/", "layout");
+
+  return successResponse(
+    outcome === "disabled"
+      ? "Categoria are anunțuri asociate — a fost dezactivată (ascunsă din formularele noi) pentru a păstra integritatea catalogului."
+      : "Categoria a fost ștearsă definitiv.",
+    { outcome }
+  );
+}
+
+/**
+ * 13. Creează sau actualizează un oraș în `public.platform_cities`
+ *     prin RPC-ul `admin_upsert_city`.
+ */
+export async function adminSaveCityAction(input: {
+  id?: string | null;
+  name: string;
+  county?: string | null;
+  sort_order: number;
+  is_active: boolean;
+}): Promise<ActionResponse<{ id: string }>> {
+  const ctx = await requireAdminContext();
+  if (!ctx.supabase || !ctx.isAdmin) {
+    return errorResponse(ctx.error ?? "Acces interzis.");
+  }
+
+  const cleanId =
+    input.id && input.id.trim().length > 0 ? input.id.trim() : null;
+  if (cleanId && !UUID_REGEX.test(cleanId)) {
+    return errorResponse("Identificatorul orașului este invalid.");
+  }
+
+  const cleanName = String(input.name ?? "").trim();
+  if (cleanName.length < 2 || cleanName.length > 60) {
+    return errorResponse(
+      "Numele orașului trebuie să aibă între 2 și 60 de caractere."
+    );
+  }
+
+  const cleanCounty =
+    input.county && input.county.trim().length > 0
+      ? input.county.trim()
+      : null;
+  if (cleanCounty && cleanCounty.length > 60) {
+    return errorResponse(
+      "Numele județului nu poate depăși 60 de caractere."
+    );
+  }
+
+  const sortOrder = Number.isFinite(Number(input.sort_order))
+    ? Math.trunc(Number(input.sort_order))
+    : 100;
+  const isActive = Boolean(input.is_active);
+
+  const { data, error } = await ctx.supabase.rpc("admin_upsert_city", {
+    p_id: cleanId,
+    p_name: cleanName,
+    p_county: cleanCounty,
+    p_sort_order: sortOrder,
+    p_is_active: isActive,
+  });
+
+  if (error) {
+    if (isMissingMigration010Error(error)) {
+      return errorResponse(MIGRATION_010_MISSING_MESSAGE);
+    }
+    if (error.code === "23505") {
+      return errorResponse(
+        `Orașul „${cleanName}” există deja în nomenclator.`
+      );
+    }
+    return errorResponse(`Nu s-a putut salva orașul: ${error.message}`);
+  }
+
+  revalidatePath("/", "layout");
+
+  return successResponse(
+    cleanId
+      ? `Orașul „${cleanName}” a fost actualizat.`
+      : `Orașul „${cleanName}” a fost adăugat în platformă.`,
+    { id: String(data ?? cleanId ?? "") }
+  );
+}
+
+/**
+ * 14. Șterge (sau dezactivează automat dacă are anunțuri) un oraș
+ *     prin RPC-ul `admin_delete_city`.
+ */
+export async function adminDeleteCityAction(
+  cityId: string
+): Promise<ActionResponse<{ outcome: "deleted" | "disabled" }>> {
+  const ctx = await requireAdminContext();
+  if (!ctx.supabase || !ctx.isAdmin) {
+    return errorResponse(ctx.error ?? "Acces interzis.");
+  }
+
+  const cleanId = String(cityId ?? "").trim();
+  if (!UUID_REGEX.test(cleanId)) {
+    return errorResponse("Identificatorul orașului este invalid.");
+  }
+
+  const { data, error } = await ctx.supabase.rpc("admin_delete_city", {
+    p_id: cleanId,
+  });
+
+  if (error) {
+    if (isMissingMigration010Error(error)) {
+      return errorResponse(MIGRATION_010_MISSING_MESSAGE);
+    }
+    return errorResponse(`Nu s-a putut șterge orașul: ${error.message}`);
+  }
+
+  const outcome = data === "disabled" ? "disabled" : "deleted";
+
+  revalidatePath("/", "layout");
+
+  return successResponse(
+    outcome === "disabled"
+      ? "Orașul are anunțuri asociate — a fost dezactivat (ascuns din selecțiile noi) pentru a păstra integritatea catalogului."
+      : "Orașul a fost șters definitiv.",
+    { outcome }
+  );
 }

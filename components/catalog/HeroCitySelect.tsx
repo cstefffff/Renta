@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { RENTA_CITIES } from "@/lib/types/database";
 
@@ -9,35 +9,40 @@ interface CityItem {
   label: string;
 }
 
-const ALL_CITY_ITEMS: readonly CityItem[] = [
-  {
-    value: "",
-    label: "Toate orașele",
-  },
-  ...RENTA_CITIES.map((city) => ({
-    value: city,
-    label: city,
-  })),
-];
+interface HeroCitySelectProps {
+  /** Lista numelor de orașe active din DB (`getActiveTaxonomy()`), cu fallback static. */
+  cities?: readonly string[];
+}
 
 /**
  * Dropdown custom pentru selecția orașului în bara de căutare din Hero
  * (`components/catalog/HeroCitySelect.tsx`).
  *
- * Design:
- * - Același stil vizual ca `HeroCategorySelect`, dar fără iconițe în dreptul opțiunilor.
- * - Aliniat 100% la lățimea butonului declanșator (`left-0 right-0 w-full`).
- * - Fără scrollbar vertical (`overflow-hidden rounded-2xl`), afișând toate cele
- *   8 orașe + opțiunea "Toate orașele" cu colțuri perfect rotunjite.
+ * Explicație pentru C / Java:
+ * - Primește opțional `cities` prin Props și folosește `useMemo` pentru a construi
+ *   lista opțiunilor; dacă prop-ul lipsește, revine automat la `RENTA_CITIES`.
  */
-export function HeroCitySelect() {
+export function HeroCitySelect({ cities }: HeroCitySelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [selectedCity, setSelectedCity] = useState<string>("");
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const allCityItems: readonly CityItem[] = useMemo(() => {
+    const source = cities && cities.length > 0 ? cities : RENTA_CITIES;
+    return [
+      {
+        value: "",
+        label: "Toate orașele",
+      },
+      ...source.map((city) => ({
+        value: city,
+        label: city,
+      })),
+    ];
+  }, [cities]);
+
   const selectedItem =
-    ALL_CITY_ITEMS.find((item) => item.value === selectedCity) ??
-    ALL_CITY_ITEMS[0];
+    allCityItems.find((item) => item.value === selectedCity) ?? allCityItems[0];
 
   useEffect(() => {
     if (!isOpen) return;
@@ -99,7 +104,7 @@ export function HeroCitySelect() {
             aria-label="Selectează orașul"
             className="max-h-64 overflow-y-auto p-1.5 space-y-0.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-200 hover:[&::-webkit-scrollbar-thumb]:bg-slate-300"
           >
-            {ALL_CITY_ITEMS.map((item, index) => {
+            {allCityItems.map((item, index) => {
               const isSelected = item.value === selectedCity;
               const isAllOption = index === 0;
 

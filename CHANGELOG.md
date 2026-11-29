@@ -4,6 +4,128 @@ Toate modificările notabile, deciziile arhitecturale și validările QA ale pla
 
 ---
 
+## [v1.5.3-modern-auth-and-footer-polish] — 2026-11-29
+### Rafinat (Modernizare `/login`, `/inregistrare` & Curățare `Footer.tsx`)
+- **Modernizare Pagini Autentificare & Înregistrare (`app/(auth)/login/page.tsx`, `app/(auth)/inregistrare/page.tsx`)** (`renta-frontend`):
+  - Aliniate la estetica **Modern Storefront** (`rounded-2xl bg-white border-slate-200/90 shadow-sm`, accent decorativ subtil smarald, inputuri cu iconițe `lucide-react` `Mail`/`Lock`/`MapPin`/`Phone` și toggle `Eye`/`EyeOff` pentru afișarea parolei, **0 emoji-uri**).
+  - În `/inregistrare`, selectorul de tip cont folosește aceleași carduri vizuale ca în `ProfileForm.tsx` (**`Personal`** vs **`Business`**), afișând câmpul CUI / CIF exclusiv pentru conturile `Business`.
+  - Eliminat tot jargonul tehnic user-facing (`#AUTH-01`, `#AUTH-02`, `SESIUNE SSR`, `PUBLIC.PROFILES`, `SEGMENT A // P2P`, `SEGMENT B // B2C`).
+- **Curățare Subsol Global (`components/layout/Footer.tsx`)** (`renta-frontend`):
+  - Eliminate etichetele tehnice (`v2.0 Storefront Ready`, `RLS & GDPR Hardened`) și săgețile text în favoarea iconițelor `ArrowUpRight` din `lucide-react` pe butoanele obligatorii `ANPC — SAL` și `SOL / ODR UE`, păstrând linkurile legale (`/termeni-si-conditii`, `/confidentialitate`, `/politica-cookie`) și descrierea în limbaj 100% natural.
+- **Verificare QA (`renta-qa-tracker`)**:
+  - `npx.cmd tsc --noEmit`: 0 erori TypeScript (`exit code 0`).
+  - `npm.cmd run test`: **36 / 36 teste Vitest PASS** (`exit code 0`).
+  - Smoke Test HTTP `GET /login` și `GET /inregistrare`: ambele **`200 OK`**.
+  - Audit UI: confirmat 0 apariții user-facing pentru `#AUTH-01`, `#AUTH-02`, `SESIUNE SSR`, `PUBLIC.PROFILES`, `SEGMENT A`, `v2.0 Storefront Ready`, `RLS & GDPR Hardened` și 0 emoji-uri.
+
+---
+
+## [v1.5.2-unified-profile-verification] — 2026-11-29
+### Rafinat (Integrare Verificare Telefon & ANAF Inline în `ProfileForm.tsx` & Eliminare Card Separat din `/profil`)
+- **Verificare Inline Telefon & CUI ANAF direct în Fișa de Profil (`components/profile/ProfileForm.tsx`)** (`renta-frontend`):
+  - În modul vizualizare (`!isEditing`), rândul **`Telefon de contact`** afișează direct badge-ul `Verificat` (verde) sau `Neverificat` (chihlimbar) + butonul compact *„Verifică telefonul”* care deschide un mini-panou inline pentru trimiterea și confirmarea codului de 6 cifre (`requestPhoneOtpAction` / `verifyPhoneOtpAction`), cu închidere automată și refresh la succes.
+  - Rândul **`CUI / CIF Firmă`** și butonul inline *„Verifică în ANAF”* (`verifyCompanyAnafAction`, cu afișarea denumirii legale și a sediului social validate) sunt randate **strict condiționat de `profile.account_type === "company"`** (`isCompanyProfile`) — pentru conturile **`Personal`**, secțiunea CUI / ANAF nu apare deloc în interfață.
+- **Eliminare Card Separat `TrustVerificationCard` din `/profil` (`app/(dashboard)/profil/page.tsx`)** (`renta-frontend`):
+  - Eliminat `<TrustVerificationCard />` din coloana dreaptă a paginii `/profil`, lăsând un layout curat și echilibrat pe 2 coloane: **Stânga (`7 col`)** — *Datele Profilului & Contact* (cu verificările integrate inline), **Dreapta (`5 col`)** — *Plăți, Încasări & Facturi*, iar jos pe toată lățimea — bara orizontală compactă *Controlul datelor tale* (`<GdprPrivacyPanel />`).
+  - Actualizat textul cardului KPI *„Nivel de încredere”* pentru a ghida utilizatorul direct către verificarea inline din profil (*„Verifică telefonul în profil”* pentru Personal / *„Verifică telefonul și CUI-ul în profil”* pentru Business).
+- **Verificare QA (`renta-qa-tracker`)**:
+  - `npx.cmd tsc --noEmit`: 0 erori TypeScript (`exit code 0`).
+  - `npm.cmd run test`: **36 / 36 teste Vitest PASS** (`exit code 0`).
+  - Smoke Test HTTP `GET http://localhost:3000/profil`: **`200 OK`**.
+  - Audit UI: confirmată eliminarea `<TrustVerificationCard />` din `app/(dashboard)/profil/page.tsx`, condiționarea strictă a blocului CUI/ANAF de `account_type === "company"`, 0 apariții `Escrow` și 0 emoji-uri.
+
+---
+
+## [v1.5.1-profile-simplification] — 2026-11-29
+### Rafinat (Simplificare `/profil`, Mod View/Edit cu Auto-Închidere în `ProfileForm.tsx` & Bară Orizontală Compactă `GdprPrivacyPanel.tsx`)
+- **Mod Vizualizare / Editare cu Auto-Închidere (`components/profile/ProfileForm.tsx`)** (`renta-frontend`):
+  - Formularul de profil pornește implicit în **mod vizualizare curată** (`isEditing = false`), afișând datele salvate într-o grilă lizibilă (`<dl>`) cu avatar, insignă `Personal`/`Business`, oraș, telefon, CUI și descriere de predare + butonul *„Editează informațiile”* (`Pencil`).
+  - La activarea editării (`isEditing = true`), utilizatorul poate modifica fotografia, tipul contului, orașul (din taxonomia dinamică), telefonul, CUI-ul și descrierea, având buton de *„Anulează”* și *„Salvează modificările”*. După salvare cu succes (`updateProfileAction`), formularul se închide automat înapoi în modul vizualizare (`setIsEditing(false)`) și afișează bannerul de confirmare.
+- **Decongestionare & Limbaj 100% Natural în `/profil` (`app/(dashboard)/profil/page.tsx`, `components/profile/TrustVerificationCard.tsx`)** (`renta-frontend`):
+  - Eliminată secțiunea redundantă *„Obiectele tale listate recent”* din coloana stângă a paginii `/profil` (inventarul este deja accesibil din Hero Card și din primul card KPI *„Obiecte în catalog”*).
+  - Eliminat tot jargonul tehnic user-facing (`Escrow`, `RO e-Factura`, `OTP SMS`, `KYB`, `Sandbox`) din `/profil` și `TrustVerificationCard.tsx` (**0 emoji-uri**, exclusiv iconițe `lucide-react`).
+- **Compactare & Repoziționare `GdprPrivacyPanel` (`components/profile/GdprPrivacyPanel.tsx`, `app/(dashboard)/profil/page.tsx`)** (`renta-frontend`):
+  - Mutat `GdprPrivacyPanel` din coloana dreaptă în partea de jos a paginii `/profil`, pe toată lățimea containerului, redesenat ca o bară orizontală compactă (*„Controlul datelor tale”*) cu butoanele *„Descarcă datele”* și *„Șterge contul”* (zona de confirmare `STERGE CONTUL` se extinde doar la click).
+- **Verificare QA (`renta-qa-tracker`)**:
+  - `npx.cmd tsc --noEmit`: 0 erori TypeScript (`exit code 0`).
+  - `npm.cmd run test`: **36 / 36 teste Vitest PASS** (`exit code 0`).
+  - Smoke Test HTTP `GET http://localhost:3000/profil`: **`200 OK`**.
+  - Audit UI: confirmat 0 apariții `Escrow`, 0 emoji-uri, absența secțiunii *„Obiectele tale listate recent”*, prezența `isEditing` cu `setIsEditing(false)` după salvare și poziționarea `GdprPrivacyPanel` în partea de jos pe toată lățimea.
+
+---
+
+## [v1.5.0-dynamic-categories-and-cities] — 2026-11-29
+### Adăugat (Gestionare Dinamică a Categoriilor & Orașelor în `/admin` + Conectarea Tuturor Selectoarelor Platformei)
+- **Migrația SQL 010 & RPC-uri `SECURITY DEFINER` cu Audit Log (`supabase/migrations/010_dynamic_taxonomy.sql`)** (`renta-backend`):
+  - Tabelele `public.platform_categories` (`id`, `slug`, `code`, `label`, `description`, `icon_key`, `sort_order`, `is_active`) și `public.platform_cities` (`id`, `name`, `county`, `sort_order`, `is_active`) cu `ENABLE ROW LEVEL SECURITY`, politici de citire publică doar pe elementele active (`is_active = TRUE OR public.is_current_user_admin()`) și politici de scriere exclusiv pentru administratori.
+  - Seed idempotent (`ON CONFLICT DO NOTHING`) pentru cele 8 categorii (`#CAT-01` – `#CAT-08`) și 8 orașe inițiale.
+  - 4 funcții RPC `SECURITY DEFINER SET search_path = public` cu permisiuni `REVOKE ALL ... FROM PUBLIC` + `GRANT EXECUTE ... TO authenticated` și jurnalizare atomică în `public.admin_audit_logs`:
+    - `admin_upsert_category` (generează automat coduri `#CAT-09`, `#CAT-10` la creare).
+    - `admin_delete_category` (aplică automat *soft-disable* `is_active = FALSE` dacă există anunțuri asociate în `public.listings`, sau *hard-delete* dacă nu are anunțuri).
+    - `admin_upsert_city` și `admin_delete_city` (cu aceeași protecție de integritate referențială).
+- **Serviciu Server-Side cu Fallback Garantat & Validare Dinamică (`lib/taxonomy/server.ts`, `lib/types/database.ts`, `app/actions/listings.ts`, `app/actions/profile.ts`, `app/actions/admin.ts`)** (`renta-backend`):
+  - Creat `lib/taxonomy/server.ts` (`getActiveTaxonomy()`, `getActiveCategorySlugs()`, `getActiveCityNames()`, `getFallbackTaxonomy()`) care citește categoriile și orașele active din Supabase și revine automat la nomenclatorul static (`LISTING_CATEGORIES` / `RENTA_CITIES`) dacă Migrația 010 nu a fost rulată încă.
+  - Extins `AdminDashboardData` cu `categories: PlatformCategory[]`, `cities: PlatformCity[]` și `taxonomyMigrationMissing?: boolean`.
+  - Adăugate în `app/actions/admin.ts` cele 4 Server Actions protejate prin `requireAdminContext()` și invalidare globală `revalidatePath("/", "layout")`: `adminSaveCategoryAction`, `adminDeleteCategoryAction`, `adminSaveCityAction`, `adminDeleteCityAction`.
+  - Actualizate `createListingAction` / `updateListingAction` (`app/actions/listings.ts`) și `updateProfileAction` (`app/actions/profile.ts`) pentru a valida categoriile și orașele față de nomenclatorul activ din baza de date.
+- **Tab-ul 7 „Categorii & Orașe” în `/admin` & Conectarea Tuturor Dropdown-urilor (`components/admin/AdminDashboardClient.tsx`, `lib/constants/categories.ts`, `components/catalog/*`, `components/listings/ListingForm.tsx`, `components/profile/ProfileForm.tsx`)** (`renta-frontend`):
+  - Adăugat `AVAILABLE_CATEGORY_ICON_KEYS` (20 de chei de iconițe `lucide-react`) și helper-ul `getCategoryMeta(slug, dynamicCategories?)` în `lib/constants/categories.ts`.
+  - Adăugat tab-ul **`Categorii & Orașe`** în `AdminDashboardClient.tsx` (100% fără emoji-uri): CRUD complet pentru Categorii (cu selector vizual de iconițe `lucide-react`, auto-generare slug din nume, ordine de afișare, toggle Activ/Inactiv și contor anunțuri per categorie) și Orașe (nume, județ, ordine, toggle Activ/Inactiv și contor anunțuri per oraș) + banner de ghidare dacă Migrația 010 nu este rulată încă.
+  - Conectate la taxonomia dinamică din DB toate paginile și selectoarele: Homepage (`app/page.tsx` -> `HeroCategorySelect.tsx`, `HeroCitySelect.tsx`), Catalog (`app/catalog/page.tsx` -> `FilterBar.tsx`), Detaliu Anunț (`app/obiect/[id]/page.tsx`) și Carduri (`ObjectCard.tsx`), Formular Creare/Editare Anunț (`app/(dashboard)/listarile-mele/nou/page.tsx`, `[id]/editeaza/page.tsx` -> `ListingForm.tsx`) și Formular Profil (`app/(dashboard)/profil/page.tsx` -> `ProfileForm.tsx`).
+- **Verificare QA & Audit Securitate / RLS (`renta-qa-tracker`)**:
+  - `npx.cmd tsc --noEmit`: 0 erori TypeScript (`exit code 0`).
+  - `npm.cmd run test`: **36 / 36 teste Vitest PASS** (`exit code 0`).
+  - Smoke Test HTTP `GET` pe `/`, `/catalog` și `/admin`: toate răspund cu **`200 OK`**.
+  - Audit RLS & RPC: confirmat `ENABLE ROW LEVEL SECURITY` pe `platform_categories` și `platform_cities`, `is_current_user_admin()` + `SECURITY DEFINER SET search_path = public` + `REVOKE ALL FROM PUBLIC` pe cele 4 RPC-uri și `requireAdminContext()` pe cele 4 Server Actions.
+
+---
+
+## [v1.4.0-modern-bookings-tabs-and-calendar] — 2026-11-29
+### Adăugat & Rafinat (Redesign Modern Storefront `/rezervarile-mele`, Tab-uri Pill & Calendar Lunar Interactiv)
+- **Utilitar Pur de Date Calendaristice (`lib/utils/booking-dates.ts`)** (`renta-frontend`):
+  - Modul de funcții pure și deterministe (modelat după `java.time.LocalDate`, fără `new Date("YYYY-MM-DD")` și fără `.toISOString().split("T")[0]` pentru a elimina complet bug-urile de fus orar și React hydration mismatch):
+    - `parseDateKey`, `formatDateKey`, `getDaysInMonth`, `getTodayLocalKey`, `getMonthGridCells` (săptămâna începe Luni `Lu..Du`, multiplu de 7).
+    - `buildMonthBookingsMap` & `bookingCoversDate` (clamp-uiește intervalele multi-zi cross-month și cross-year la fereastra lunii folosind `Date.UTC`, exclude automat `rejected` și `cancelled`, respectă flag-ul `includeCompleted` și sortează după prioritatea vizuală `confirmed -> pending -> completed`).
+    - `findNearestBookingMonth`, `formatDateRangeRo`, `formatDateRoShort`, `formatDateRoFull`, `formatDaysRo`, `formatIsoDatePrefixRoShort`.
+- **Componentă Calendar Lunar Interactiv (`components/bookings/BookingsCalendar.tsx`)** (`renta-frontend`):
+  - Două moduri de afișare (`variant="compact"` în coloana laterală dreapta a tab-urilor de listă și `variant="full"` în tab-ul dedicat *Calendar lunar*):
+    - *Compact*: grilă lunară cu până la 3 buline colorate per zi (*Dat în chirie*, *Închiriat de tine*, *În așteptare*, *Finalizată*), buton rapid *„Vezi luna cu rezervări”* când luna curentă este liberă, sumar instant pentru ziua selectată și buton *„Deschide calendarul complet”*.
+    - *Full*: grilă lunară mare cu pastilele echipamentelor afișate direct în celulele zilelor (până la 2 pastile + contor `+N`), filtre rapide de rol (*Toate*, *Date în chirie*, *Închiriate de tine*), switch ARIA `role="switch"` *„Arată și finalizate”* și listă de carduri complete `<BookingCard showRoleBadge />` dedesubt pentru ziua sau luna selectată.
+- **Panou Interactiv cu 3 Tab-uri Pill & 4 Carduri KPI (`components/bookings/BookingsDashboardClient.tsx`, `app/(dashboard)/rezervarile-mele/page.tsx`)** (`renta-frontend`):
+  - Redesign complet al paginii `/rezervarile-mele` aliniat la estetica **Modern Storefront** (`max-w-[1400px]`, carduri `rounded-2xl bg-white border-slate-200/90 shadow-sm`, limbaj 100% natural, **0 emoji-uri**, exclusiv iconițe `lucide-react`):
+    - Hero Header cu acțiuni rapide (*Explorează catalogul*, *Inventarul meu*).
+    - Bandă de 4 Carduri KPI (*În așteptare*, *Confirmate / Active*, *Finalizate*, *Venituri din închirieri*).
+    - Bară de 3 Tab-uri Pill accesibile (`role="tablist"`, navigare cu săgețile `ArrowLeft` / `ArrowRight` / `Home` / `End`): **`Cereri primite (N)`**, **`Cereri trimise (N)`** și **`Calendar lunar`** + filtre rapide de status (*Toate*, *În așteptare*, *Confirmate*, *Finalizate*, *Anulate / Refuzate*).
+- **Redesign Card Rezervare în Limbaj 100% Natural (`components/bookings/BookingCard.tsx`)** (`renta-frontend`):
+  - Eliminat tot jargonul tehnic user-facing (`Escrow`, `REGISTRU`, `#REZ-DASHBOARD`, `#REZ-401`, `Sandbox`), păstrând intacte toate fluxurile și Server Actions (`updateBookingStatusAction`, `initiateBookingCheckoutAction`, `releaseEscrowAndDepositAction`, `createReviewAction`, link-urile către `/rezervarile-mele/[id]/proces-verbal`, `/rezervarile-mele/[id]/disputa` și `/profil/[partnerId]`).
+- **Suită Nouă de Teste Unitare Vitest & Verificare QA (`tests/unit/booking-dates.test.ts`)** (`renta-qa-tracker`):
+  - Adăugate **12 teste unitare noi** în `tests/unit/booking-dates.test.ts` pentru `parseDateKey` (inclusiv 29 feb an bisect vs non-bisect), `getMonthGridCells`, `buildMonthBookingsMap` (single-day, cross-month, cross-year, excludere `rejected`/`cancelled`, `includeCompleted`), `findNearestBookingMonth`, `formatDateRangeRo` și `formatDaysRo`.
+  - `npx.cmd tsc --noEmit`: 0 erori TypeScript (`exit code 0`).
+  - `npm.cmd run test`: **36 / 36 teste Vitest PASS** (3 fișiere de test, `exit code 0`).
+  - Smoke Test HTTP `GET http://localhost:3000/rezervarile-mele`: `200 OK`.
+
+---
+
+## [v1.3.2-homepage-header-copy-cleanup] — 2026-11-29
+### Rafinat (Decongestionare Header, Căutare Globală Curată & Limbaj 100% Natural pe Homepage)
+- **Eliminare Buton Duplicat `+ Listează` din `Header.tsx` (`components/layout/Header.tsx`)** (`renta-frontend`):
+  - Eliminat butonul `+ Listează` și badge-ul redundant de favorite din zona dreaptă a header-ului desktop, păstrând acolo exclusiv acțiunile de cont (`<NotificationBell />` și `<UserMenu />` / `Autentificare` + `Cont Nou`), deoarece acțiunea primară `+ Listează` și `Favorite` sunt deja prezente permanent în `SidebarRail.tsx` pe desktop și în `MobileNav.tsx` pe mobil.
+- **Curățare & De-duplicare Bară de Căutare Globală (`components/layout/SearchBar.tsx`)** (`renta-frontend`):
+  - Înlocuit placeholder-ul tehnic `Caută echipamente, unelte, camere (#OBJ)...` cu textul natural `Caută echipamente, unelte, camere, corturi...`.
+  - Eliminat badge-ul vizual tehnic `<kbd>Ctrl K</kbd>` din dreapta inputului, păstrând scurtătura de tastatură `Ctrl + K` / `⌘ + K` activă silențios în `useEffect`.
+  - Adăugată detecția rutei curente prin `usePathname()`: pe Pagina Principală (`pathname === "/"`), `<SearchBar />` din Header returnează `null` (respectând strict *Rules of Hooks*: `usePathname`, `useRef` și `useEffect` sunt apelate înainte de `if (isHomePage) return null;`), astfel încât pe `/` să rămână exclusiv bara completă de căutare din Hero, iar pe `/catalog` și paginile secundare să apară automat bara de căutare din Header.
+- **Copywriting 100% Natural pe Homepage (`app/page.tsx`)** (`renta-frontend`):
+  - Înlocuite expresiile tehnice/juridice (`Garanție protejată în Escrow`, `proces-verbal foto`, `Predare sigură cu Proces-Verbal`, `poze de Check-in`) cu explicații prietenoase și directe pentru utilizatori:
+    - Badge Hero: *„Închirieri sigure în toată România · Garanție 100% returnabilă”*.
+    - Subtitlu Hero: *„Găsești rapid scule, camere foto, echipament de camping sau articole pentru evenimente — de la persoane fizice și firme verificate, la preț clar pe zi.”*
+    - Cei 3 pași „Cum funcționează RentA”: *„1. Găsești și rezervi online”*, *„2. Predare simplă și sigură”*, *„3. Folosești și returnezi fără griji”*.
+- **Verificare QA (`renta-qa-tracker`)**:
+  - `npx.cmd tsc --noEmit`: 0 erori TypeScript (`exit code 0`).
+  - `npm.cmd run test`: 24 / 24 teste Vitest PASS (`exit code 0`).
+  - Audit UI, Hooks & Copywriting: confirmată eliminarea butonului duplicat `+ Listează` din `Header.tsx`, ascunderea automată a `<SearchBar />` din Header pe `/` (cu respectarea Rules of Hooks), eliminarea `#OBJ` și `<kbd>Ctrl K</kbd>` din `SearchBar.tsx`, absența termenilor `Escrow` / `Proces-Verbal` / `Check-in` din `app/page.tsx` și 0 emoji-uri.
+
+---
+
 ## [v1.3.1-hero-category-dropdown-with-icons] — 2026-11-22
 ### Adăugat & Rafinat (Dropdown-uri Custom Categorii cu Iconițe & Orașe Fără Scrollbar în Hero + Simplificare Homepage)
 - **Componentă Custom `HeroCategorySelect` (`components/catalog/HeroCategorySelect.tsx`)** (`renta-frontend`):

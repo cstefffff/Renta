@@ -553,10 +553,38 @@ export interface AdminBreakdownItem {
   percentage: number;
 }
 
+/**
+ * Reprezentarea unei categorii dinamice din tabelul `public.platform_categories`
+ * (gestionabilă la cald din Panoul Admin `/admin` — v1.5.0).
+ */
+export interface PlatformCategory {
+  id: string;
+  slug: string;
+  code: string;
+  label: string;
+  description: string;
+  icon_key: string;
+  sort_order: number;
+  is_active: boolean;
+}
+
+/**
+ * Reprezentarea unui oraș dinamic din tabelul `public.platform_cities`
+ * (gestionabil la cald din Panoul Admin `/admin` — v1.5.0).
+ */
+export interface PlatformCity {
+  id: string;
+  name: string;
+  county: string | null;
+  sort_order: number;
+  is_active: boolean;
+}
+
 export interface AdminDashboardData {
   authorized: boolean;
   currentUserId: string | null;
   migrationMissing?: boolean;
+  taxonomyMigrationMissing?: boolean;
   kpis: {
     totalUsers: number;
     personalUsers: number;
@@ -591,6 +619,8 @@ export interface AdminDashboardData {
   companies: Profile[];
   reports: ListingReportRecord[];
   auditLogs: AdminAuditLog[];
+  categories: PlatformCategory[];
+  cities: PlatformCity[];
 }
 
 /**

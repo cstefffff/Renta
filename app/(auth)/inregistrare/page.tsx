@@ -3,26 +3,40 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import {
+  AlertCircle,
+  ArrowRight,
+  Building2,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Lock,
+  Mail,
+  MapPin,
+  Phone,
+  User,
+  UserPlus,
+} from "lucide-react";
 import { signUpAction } from "@/app/actions/auth";
+import { RENTA_CITIES } from "@/lib/types/database";
 
 /**
  * Pagina de Înregistrare (`/inregistrare`) — Client Component.
  *
  * Explicație pentru C/Java:
- * Directiva `"use client"` de pe prima linie îi spune lui Next.js că această
- * componentă are nevoie de interactivitate în browser (state local, evenimente
- * onClick/onChange).
- *
- * Hook-ul `useState` este echivalentul unei variabile membre private într-o clasă
- * UI (ex. JavaFX / Swing), dar când apelezi funcția `setAccountType(...)`, React
- * redesenează automat doar partea din ecran care depinde de acea variabilă.
+ * - Directiva `"use client"` îi spune lui Next.js că această componentă are nevoie
+ *   de interactivitate în browser (state local, evenimente onClick/onChange).
+ * - Hook-ul `useState` este echivalentul unei variabile membre private într-o clasă
+ *   UI (ex. JavaFX / Swing), dar când apelezi `setAccountType(...)`, React redesenează
+ *   automat doar porțiunea de interfață care depinde de acea variabilă.
  */
 export default function InregistrarePage() {
   const router = useRouter();
   const [accountType, setAccountType] = useState<"individual" | "company">(
     "individual"
   );
-  const [city, setCity] = useState<string>("București");
+  const [city, setCity] = useState<string>(RENTA_CITIES[0]);
+  const [showPassword, setShowPassword] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -41,7 +55,11 @@ export default function InregistrarePage() {
 
       if (result && !result.success && result.error) {
         setErrorMsg(result.error);
-      } else if (result && result.success && result.data?.requiresEmailConfirmation === false) {
+      } else if (
+        result &&
+        result.success &&
+        result.data?.requiresEmailConfirmation === false
+      ) {
         // Contul a fost creat și autentificat automat -> mergem direct la profil
         router.push("/profil");
         router.refresh();
@@ -59,133 +77,196 @@ export default function InregistrarePage() {
   }
 
   return (
-    <div className="max-w-xl mx-auto px-4 sm:px-6 py-12">
-      <div className="catalog-card p-6 sm:p-8 space-y-6">
-        {/* Antet fișă de înregistrare */}
-        <div className="border-b border-ink/20 pb-4 space-y-1">
-          <div className="flex items-center justify-between font-mono text-xs text-ochre font-bold">
-            <span>FORMULAR ÎNREGISTRARE // #AUTH-01</span>
-            <span>PUBLIC.PROFILES</span>
+    <div className="max-w-xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
+      <div className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-sm space-y-6 relative overflow-hidden">
+        {/* Accent decorativ subtil smarald în colțul dreapta-sus */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-14 -right-14 w-44 h-44 rounded-full bg-ochre/10 blur-2xl"
+        />
+
+        {/* Antet modern */}
+        <div className="relative space-y-3">
+          <div className="w-11 h-11 rounded-2xl bg-ochre-light text-ochre flex items-center justify-center">
+            <UserPlus
+              className="w-5 h-5"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
           </div>
-          <h1 className="font-display text-2xl font-extrabold text-ink">
-            Deschide Fișă de Membru în Catalog
-          </h1>
-          <p className="text-xs text-ink-muted">
-            Alege tipul de cont potrivit: proprietar individual (Peer-to-Peer)
-            sau firmă locală de închirieri.
-          </p>
+          <div className="space-y-1">
+            <h1 className="font-display text-2xl font-extrabold text-ink tracking-tight">
+              Creează cont gratuit
+            </h1>
+            <p className="text-sm text-ink-muted leading-relaxed">
+              Închiriază echipamente din orașul tău sau listează-ți propriile
+              obiecte în câteva minute.
+            </p>
+          </div>
         </div>
 
+        {/* Alertă eroare */}
         {errorMsg && (
-          <div className="p-3.5 border border-red-800/50 bg-red-900/10 text-xs font-mono text-red-950">
-            [EROARE]: {errorMsg}
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 flex items-start gap-2"
+          >
+            <AlertCircle
+              className="w-4 h-4 text-rose-600 shrink-0 mt-0.5"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <span>{errorMsg}</span>
           </div>
         )}
 
+        {/* Alertă confirmare */}
         {successMsg && (
-          <div className="p-4 border border-emerald-800 bg-emerald-900/10 text-xs font-mono text-emerald-950 space-y-2">
-            <div className="font-bold">[CONFIRMARE]: {successMsg}</div>
-            <div>
+          <div
+            role="status"
+            className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 flex items-start gap-2.5"
+          >
+            <CheckCircle2
+              className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <div className="space-y-1.5">
+              <p className="font-medium leading-relaxed">{successMsg}</p>
               <Link
                 href="/login"
-                className="underline font-bold hover:text-ochre"
+                className="inline-flex items-center gap-1 font-semibold text-emerald-800 hover:text-ochre transition-colors"
               >
-                Mergi la pagina de Autentificare &rarr;
+                <span>Mergi la autentificare</span>
+                <ArrowRight
+                  className="w-3.5 h-3.5"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
               </Link>
             </div>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-5">
-          {/* Selector Tip Cont: Persoană Fizică vs Firmă */}
+        <form onSubmit={handleSubmit} className="relative space-y-5">
+          {/* Selector vizual tip cont: Personal vs Business (identic cu ProfileForm) */}
           <div className="space-y-2">
-            <label className="block font-mono text-xs uppercase text-ink font-semibold">
-              1. Tipul Contului (Segment Catalog) *
+            <label className="block text-xs font-semibold text-ink">
+              Tipul contului
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={() => setAccountType("individual")}
-                className={`p-3.5 text-left border transition-colors ${
+                className={`p-4 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
                   accountType === "individual"
-                    ? "border-ink bg-ochre-light"
-                    : "border-ink/25 bg-cream hover:border-ink/60"
+                    ? "border-ochre bg-ochre-light/50 ring-2 ring-ochre/15 shadow-2xs"
+                    : "border-slate-200/90 bg-white hover:border-slate-300"
                 }`}
               >
-                <div className="font-mono text-[11px] uppercase font-bold text-ochre">
-                  [SEGMENT A // P2P]
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    accountType === "individual"
+                      ? "bg-ochre text-white"
+                      : "bg-slate-100 text-ink-muted"
+                  }`}
+                >
+                  <User
+                    className="w-4 h-4"
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
                 </div>
-                <div className="font-display text-sm font-bold text-ink mt-0.5">
-                  Persoană Fizică
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-ink font-display">
+                    Personal
+                  </div>
+                  <p className="text-[11px] text-ink-muted leading-snug mt-0.5">
+                    Persoană fizică: închiriezi sau listezi obiecte personale
+                  </p>
                 </div>
-                <p className="text-[11px] text-ink-muted mt-0.5">
-                  Închiriez sau dau spre închiriere obiecte personale.
-                </p>
               </button>
 
               <button
                 type="button"
                 onClick={() => setAccountType("company")}
-                className={`p-3.5 text-left border transition-colors ${
+                className={`p-4 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
                   accountType === "company"
-                    ? "border-ink bg-ochre-light"
-                    : "border-ink/25 bg-cream hover:border-ink/60"
+                    ? "border-ochre bg-ochre-light/50 ring-2 ring-ochre/15 shadow-2xs"
+                    : "border-slate-200/90 bg-white hover:border-slate-300"
                 }`}
               >
-                <div className="font-mono text-[11px] uppercase font-bold text-ochre">
-                  [SEGMENT B // B2C]
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    accountType === "company"
+                      ? "bg-ochre text-white"
+                      : "bg-slate-100 text-ink-muted"
+                  }`}
+                >
+                  <Building2
+                    className="w-4 h-4"
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
                 </div>
-                <div className="font-display text-sm font-bold text-ink mt-0.5">
-                  Firmă de Închirieri
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-ink font-display">
+                    Business
+                  </div>
+                  <p className="text-[11px] text-ink-muted leading-snug mt-0.5">
+                    Firmă sau PFA: centru de închirieri cu CUI și facturare
+                  </p>
                 </div>
-                <p className="text-[11px] text-ink-muted mt-0.5">
-                  Centru de închirieri scule, echipamente sau evenimente.
-                </p>
               </button>
             </div>
             <input type="hidden" name="account_type" value={accountType} />
           </div>
 
-          {/* Nume Complet sau Denumire Firmă */}
+          {/* Nume complet sau Denumire firmă */}
           <div className="space-y-1.5">
             <label
               htmlFor="display_name"
-              className="block font-mono text-xs uppercase text-ink font-semibold"
+              className="block text-xs font-semibold text-ink"
             >
               {accountType === "company"
-                ? "2. Denumire Firmă / Atelier *"
-                : "2. Nume și Prenume *"}
+                ? "Denumire firmă sau atelier"
+                : "Nume și prenume"}
             </label>
             <input
               id="display_name"
               name="display_name"
               type="text"
               required
+              autoComplete={accountType === "company" ? "organization" : "name"}
               placeholder={
                 accountType === "company"
                   ? "Ex: Atelier Scule Pro SRL"
                   : "Ex: Andrei Popescu"
               }
-              className="catalog-input"
+              className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted/70 focus:border-ochre focus:ring-2 focus:ring-ochre/15 focus:outline-none transition-all"
             />
           </div>
 
-          {/* Câmp CUI afișat condițional doar pentru Firme */}
+          {/* Câmp CUI afișat condițional doar pentru conturi Business */}
           {accountType === "company" && (
-            <div className="space-y-1.5 p-3.5 border border-ochre/50 bg-ochre-light/40">
+            <div className="space-y-1.5 p-4 rounded-xl border border-ochre/25 bg-ochre-light/40">
               <label
                 htmlFor="company_cui"
-                className="block font-mono text-xs uppercase text-ink font-semibold"
+                className="block text-xs font-semibold text-ink"
               >
-                CUI / CIF Firmă (pentru badge-ul de Firmă Verificată)
+                CUI / CIF firmă
               </label>
               <input
                 id="company_cui"
                 name="company_cui"
                 type="text"
                 placeholder="Ex: RO12345678"
-                className="catalog-input"
+                className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-ink font-mono uppercase placeholder:font-sans placeholder:normal-case placeholder:text-ink-muted/70 focus:border-ochre focus:ring-2 focus:ring-ochre/15 focus:outline-none transition-all"
               />
+              <p className="text-[11px] text-ink-muted">
+                Vei putea verifica firma în Registrul ANAF direct din profil
+                pentru insigna de firmă verificată.
+              </p>
             </div>
           )}
 
@@ -194,39 +275,55 @@ export default function InregistrarePage() {
             <div className="space-y-1.5">
               <label
                 htmlFor="city"
-                className="block font-mono text-xs uppercase text-ink font-semibold"
+                className="block text-xs font-semibold text-ink"
               >
-                3. Oraș (Locație Pilot) *
+                Oraș
               </label>
-              <select
-                id="city"
-                name="city"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="catalog-input"
-              >
-                <option value="București">București</option>
-                <option value="Cluj-Napoca">Cluj-Napoca</option>
-                <option value="Timișoara">Timișoara</option>
-                <option value="Iași">Iași</option>
-                <option value="Brașov">Brașov</option>
-              </select>
+              <div className="relative">
+                <MapPin
+                  className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <select
+                  id="city"
+                  name="city"
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-ink focus:border-ochre focus:ring-2 focus:ring-ochre/15 focus:outline-none transition-all"
+                >
+                  {RENTA_CITIES.map((cityOption) => (
+                    <option key={cityOption} value={cityOption}>
+                      {cityOption}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="space-y-1.5">
               <label
                 htmlFor="phone"
-                className="block font-mono text-xs uppercase text-ink font-semibold"
+                className="block text-xs font-semibold text-ink"
               >
-                4. Telefon Contact
+                Telefon de contact{" "}
+                <span className="font-normal text-ink-muted">(opțional)</span>
               </label>
-              <input
-                id="phone"
-                name="phone"
-                type="tel"
-                placeholder="Ex: 0722 000 000"
-                className="catalog-input"
-              />
+              <div className="relative">
+                <Phone
+                  className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <input
+                  id="phone"
+                  name="phone"
+                  type="tel"
+                  autoComplete="tel"
+                  placeholder="0722 000 000"
+                  className="w-full bg-white border border-slate-200 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted/70 focus:border-ochre focus:ring-2 focus:ring-ochre/15 focus:outline-none transition-all"
+                />
+              </div>
             </div>
           </div>
 
@@ -234,57 +331,100 @@ export default function InregistrarePage() {
           <div className="space-y-1.5">
             <label
               htmlFor="email"
-              className="block font-mono text-xs uppercase text-ink font-semibold"
+              className="block text-xs font-semibold text-ink"
             >
-              5. Adresă de Email *
+              Adresă de email
             </label>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              required
-              placeholder="nume@exemplu.ro"
-              className="catalog-input"
-            />
+            <div className="relative">
+              <Mail
+                className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+              <input
+                id="email"
+                name="email"
+                type="email"
+                required
+                autoComplete="email"
+                placeholder="nume@exemplu.ro"
+                className="w-full bg-white border border-slate-200 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted/70 focus:border-ochre focus:ring-2 focus:ring-ochre/15 focus:outline-none transition-all"
+              />
+            </div>
           </div>
 
           {/* Parolă */}
           <div className="space-y-1.5">
             <label
               htmlFor="password"
-              className="block font-mono text-xs uppercase text-ink font-semibold"
+              className="block text-xs font-semibold text-ink"
             >
-              6. Parolă (minim 6 caractere) *
+              Parolă{" "}
+              <span className="font-normal text-ink-muted">
+                (minim 6 caractere)
+              </span>
             </label>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              required
-              minLength={6}
-              placeholder="••••••••"
-              className="catalog-input"
-            />
+            <div className="relative">
+              <Lock
+                className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+              <input
+                id="password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                required
+                minLength={6}
+                autoComplete="new-password"
+                placeholder="Alege o parolă sigură"
+                className="w-full bg-white border border-slate-200 rounded-xl pl-10 pr-10 py-2.5 text-sm text-ink placeholder:text-ink-muted/70 focus:border-ochre focus:ring-2 focus:ring-ochre/15 focus:outline-none transition-all"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Ascunde parola" : "Afișează parola"}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink transition-colors p-1 rounded-lg cursor-pointer"
+              >
+                {showPassword ? (
+                  <EyeOff
+                    className="w-4 h-4"
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Eye
+                    className="w-4 h-4"
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            </div>
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="catalog-btn-primary w-full py-3"
+            className="bg-ochre hover:bg-ochre-hover text-white rounded-xl py-3 px-4 font-semibold text-sm shadow-sm w-full inline-flex items-center justify-center gap-2 transition-all disabled:opacity-50 cursor-pointer"
           >
-            {loading
-              ? "Se înregistrează fișa în Supabase..."
-              : "Înregistrează Cont în Catalog"}
+            <span>{loading ? "Se creează contul..." : "Creează cont"}</span>
           </button>
         </form>
 
-        <div className="pt-4 border-t border-ink/15 flex items-center justify-between text-xs font-mono">
-          <span className="text-ink-muted">Ai deja cont înregistrat?</span>
+        {/* Footer card */}
+        <div className="relative pt-5 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">
+          <span className="text-ink-muted">Ai deja un cont?</span>
           <Link
             href="/login"
-            className="text-ink font-bold underline underline-offset-4 hover:text-ochre"
+            className="inline-flex items-center gap-1 font-semibold text-ochre hover:text-ochre-hover transition-colors"
           >
-            Autentifică-te aici &rarr;
+            <span>Autentifică-te</span>
+            <ArrowRight
+              className="w-3.5 h-3.5"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
           </Link>
         </div>
       </div>

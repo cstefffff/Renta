@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Download, Trash2 } from "lucide-react";
+import { Download, Shield, Trash2 } from "lucide-react";
 import {
   anonymizeMyAccountAction,
   exportMyGdprDataAction,
@@ -61,11 +61,11 @@ export function GdprPrivacyPanel() {
       URL.revokeObjectURL(url);
 
       setExportMsg(
-        "Arhiva JSON cu datele tale personale a fost generată și descărcată."
+        "Copia datelor tale personale a fost generată și descărcată."
       );
     } catch {
       setExportError(
-        "Eroare la comunicarea cu serverul în timpul exportului GDPR."
+        "Eroare la comunicarea cu serverul în timpul descărcării datelor."
       );
     } finally {
       setExportBusy(false);
@@ -111,95 +111,51 @@ export function GdprPrivacyPanel() {
   return (
     <section
       id="gdpr-privacy"
-      className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-sm space-y-6"
+      className="bg-white border border-slate-200/90 rounded-2xl px-5 py-4 shadow-sm space-y-3"
     >
-      {/* Antet */}
-      <div className="border-b border-slate-100 pb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center rounded-full bg-ochre-light px-2.5 py-0.5 text-[11px] font-semibold text-ochre">
-              Confidențialitate &amp; Date Personale
-            </span>
+      {/* Rând principal compact, orizontal pe desktop */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        {/* Stânga: Iconiță Shield + Titlu + 1 rând text */}
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-slate-100 text-ink-muted flex items-center justify-center shrink-0">
+            <Shield
+              className="w-4 h-4"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
           </div>
-          <h2 className="font-display text-lg font-bold text-ink">
-            Controlul Datelor Tale (GDPR)
-          </h2>
-          <p className="text-xs text-ink-muted">
-            Îți poți descărca oricând o copie completă a datelor sau poți
-            solicita închiderea și anonimizarea contului.{" "}
-            <Link
-              href="/confidentialitate"
-              className="text-ochre font-semibold hover:underline"
-            >
-              Citește Politica de Confidențialitate &rarr;
-            </Link>
-          </p>
-        </div>
-      </div>
-
-      {/* 1. Export Date Personale (Art. 20 GDPR) */}
-      <div className="rounded-xl border border-slate-200/90 bg-slate-50/70 p-5 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h3 className="font-display text-sm font-bold text-ink">
-              Export Date Personale (Art. 20 GDPR — Dreptul la Portabilitate)
-            </h3>
+          <div className="min-w-0">
+            <h2 className="font-display text-sm font-bold text-ink">
+              Controlul datelor tale
+            </h2>
             <p className="text-xs text-ink-muted leading-relaxed">
-              Include profilul public, datele private protejate, listările tale,
-              rezervările, plățile, facturile fiscale și notificările într-un
-              singur fișier <code className="font-mono">.json</code>.
+              Poți descărca o copie a datelor tale sau poți solicita închiderea
+              contului.{" "}
+              <Link
+                href="/confidentialitate"
+                className="text-ochre font-semibold hover:underline whitespace-nowrap"
+              >
+                Politica de confidențialitate &rarr;
+              </Link>
             </p>
           </div>
+        </div>
 
+        {/* Dreapta: Cele 2 butoane compacte aliniate orizontal */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={handleExportData}
             disabled={exportBusy}
-            className="catalog-btn-primary inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-slate-100 px-3.5 py-2 text-xs font-semibold text-ink transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
-            {exportBusy ? (
-              "Se generează arhiva JSON..."
-            ) : (
-              <>
-                <Download className="w-4 h-4 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-                <span>Descarcă arhiva datelor mele (JSON)</span>
-              </>
-            )}
+            <Download
+              className="w-3.5 h-3.5 text-ochre shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <span>{exportBusy ? "Se pregătește..." : "Descarcă datele"}</span>
           </button>
-        </div>
-
-        {exportMsg && (
-          <div
-            role="status"
-            className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800"
-          >
-            {exportMsg}
-          </div>
-        )}
-
-        {exportError && (
-          <div
-            role="alert"
-            className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
-          >
-            {exportError}
-          </div>
-        )}
-      </div>
-
-      {/* 2. Ștergere / Anonimizare Cont (Art. 17 GDPR) */}
-      <div className="rounded-xl border border-rose-200/90 bg-rose-50/40 p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h3 className="font-display text-sm font-bold text-rose-900">
-              Ștergere / Anonimizare Cont (Art. 17 GDPR — Dreptul de a fi uitat)
-            </h3>
-            <p className="text-xs text-rose-900/80 leading-relaxed">
-              Acțiune ireversibilă: datele tale personale (nume, telefon, CUI,
-              avatar, bio) vor fi anonimizate, listările active vor fi
-              dezactivate, iar sesiunea curentă va fi închisă.
-            </p>
-          </div>
 
           <button
             type="button"
@@ -207,64 +163,89 @@ export function GdprPrivacyPanel() {
               setShowDeleteZone((prev) => !prev);
               setDeleteError(null);
             }}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-300 bg-white px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 transition-colors shrink-0 whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition-colors cursor-pointer whitespace-nowrap"
           >
-            {showDeleteZone
-              ? "Anulează"
-              : "Solicită anonimizarea contului"}
+            <Trash2
+              className="w-3.5 h-3.5 shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <span>{showDeleteZone ? "Anulează" : "Șterge contul"}</span>
           </button>
         </div>
-
-        {showDeleteZone && (
-          <form
-            onSubmit={handleAnonymizeAccount}
-            className="rounded-xl border border-rose-200 bg-white p-4 space-y-3"
-          >
-            <p className="text-xs text-ink-muted leading-relaxed">
-              Pentru a confirma că înțelegi consecințele ireversibile ale
-              anonimizării contului, tastează exact{" "}
-              <strong className="font-mono text-rose-700">STERGE CONTUL</strong>{" "}
-              în câmpul de mai jos:
-            </p>
-
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-              <input
-                type="text"
-                value={confirmationText}
-                onChange={(e) => setConfirmationText(e.target.value)}
-                placeholder="STERGE CONTUL"
-                disabled={deleteBusy}
-                aria-label="Confirmare anonimizare cont"
-                className="catalog-input max-w-xs font-mono"
-              />
-
-              <button
-                type="submit"
-                disabled={
-                  deleteBusy || confirmationText.trim() !== "STERGE CONTUL"
-                }
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
-              >
-                <Trash2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-                <span>
-                  {deleteBusy
-                    ? "Se anonimizează contul..."
-                    : "Anonimizează și închide contul"}
-                </span>
-              </button>
-            </div>
-
-            {deleteError && (
-              <div
-                role="alert"
-                className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-800"
-              >
-                {deleteError}
-              </div>
-            )}
-          </form>
-        )}
       </div>
+
+      {/* Feedback export date */}
+      {exportMsg && (
+        <div
+          role="status"
+          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-800"
+        >
+          {exportMsg}
+        </div>
+      )}
+
+      {exportError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-800"
+        >
+          {exportError}
+        </div>
+      )}
+
+      {/* Zona compactă de confirmare pentru ștergerea contului (deschisă doar la click) */}
+      {showDeleteZone && (
+        <form
+          onSubmit={handleAnonymizeAccount}
+          className="rounded-xl border border-rose-200 bg-rose-50/40 p-4 space-y-3"
+        >
+          <p className="text-xs text-ink-muted leading-relaxed">
+            Acțiune ireversibilă: datele tale personale vor fi anonimizate,
+            listările active vor fi dezactivate, iar sesiunea va fi închisă.
+            Pentru confirmare, tastează exact{" "}
+            <strong className="font-mono text-rose-700">STERGE CONTUL</strong>:
+          </p>
+
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <input
+              type="text"
+              value={confirmationText}
+              onChange={(e) => setConfirmationText(e.target.value)}
+              placeholder="STERGE CONTUL"
+              disabled={deleteBusy}
+              aria-label="Confirmare ștergere cont"
+              className="catalog-input max-w-xs font-mono"
+            />
+
+            <button
+              type="submit"
+              disabled={
+                deleteBusy || confirmationText.trim() !== "STERGE CONTUL"
+              }
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+            >
+              <Trash2
+                className="w-3.5 h-3.5 shrink-0"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+              <span>
+                {deleteBusy ? "Se închide contul..." : "Confirmă ștergerea"}
+              </span>
+            </button>
+          </div>
+
+          {deleteError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-800"
+            >
+              {deleteError}
+            </div>
+          )}
+        </form>
+      )}
     </section>
   );
 }

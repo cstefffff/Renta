@@ -21,7 +21,12 @@ import {
   LISTING_CATEGORIES,
   getCategoryLabel,
 } from "@/lib/constants/categories";
-import { RENTA_CITIES, type CatalogSortOption } from "@/lib/types/database";
+import {
+  RENTA_CITIES,
+  type CatalogSortOption,
+  type PlatformCategory,
+  type PlatformCity,
+} from "@/lib/types/database";
 
 /**
  * Bară Orizontală de Filtre cu Dropdown-uri „Pill” (`components/catalog/FilterBar.tsx`).
@@ -94,9 +99,29 @@ const SORT_OPTIONS: readonly {
   { value: "price_desc", label: "Preț descrescător" },
 ];
 
-export function FilterBar({ values }: { values: FilterBarValues }) {
+interface FilterBarProps {
+  values: FilterBarValues;
+  /** Categorii active din DB (`getActiveTaxonomy()`), cu fallback la `LISTING_CATEGORIES`. */
+  categories?: readonly Pick<PlatformCategory, "slug" | "label">[];
+  /** Orașe active din DB (`getActiveTaxonomy()`), cu fallback la `RENTA_CITIES`. */
+  cities?: readonly (string | Pick<PlatformCity, "name">)[];
+}
+
+export function FilterBar({ values, categories, cities }: FilterBarProps) {
   const router = useRouter();
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const categoryOptions =
+    categories && categories.length > 0 ? categories : LISTING_CATEGORIES;
+  const cityOptions: readonly string[] =
+    cities && cities.length > 0
+      ? cities.map((c) => (typeof c === "string" ? c : c.name))
+      : RENTA_CITIES;
+
+  function resolveCategoryLabel(slug: string): string {
+    const found = categoryOptions.find((c) => c.slug === slug);
+    return found ? found.label : getCategoryLabel(slug);
+  }
 
   const activeSegment = values.segment || "all";
   const activeSort: CatalogSortOption = values.sort || "newest";
@@ -264,7 +289,7 @@ export function FilterBar({ values }: { values: FilterBarValues }) {
               />
               <span className="max-w-[160px] truncate">
                 {activeCategory
-                  ? getCategoryLabel(activeCategory)
+                  ? resolveCategoryLabel(activeCategory)
                   : "Categorie"}
               </span>
               <ChevronDown
@@ -299,7 +324,7 @@ export function FilterBar({ values }: { values: FilterBarValues }) {
                   )}
                 </button>
 
-                {LISTING_CATEGORIES.map((cat) => {
+                {categoryOptions.map((cat) => {
                   const isSelected = activeCategory === cat.slug;
                   return (
                     <button
@@ -377,7 +402,7 @@ export function FilterBar({ values }: { values: FilterBarValues }) {
                   )}
                 </button>
 
-                {RENTA_CITIES.map((cityName) => {
+                {cityOptions.map((cityName) => {
                   const isSelected = activeCity === cityName;
                   return (
                     <button
@@ -701,7 +726,7 @@ export function FilterBar({ values }: { values: FilterBarValues }) {
                 strokeWidth={1.8}
                 aria-hidden="true"
               />
-              <span>{getCategoryLabel(activeCategory)}</span>
+              <span>{resolveCategoryLabel(activeCategory)}</span>
               <X
                 className="w-3 h-3 shrink-0"
                 strokeWidth={1.8}

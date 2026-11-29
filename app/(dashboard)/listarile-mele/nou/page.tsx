@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
+import { getActiveTaxonomy } from "@/lib/taxonomy/server";
 import { ListingForm } from "@/components/listings/ListingForm";
 
 export const dynamic = "force-dynamic";
@@ -69,13 +70,16 @@ export default async function AdaugaObiectPage() {
     );
   }
 
-  const { data: profile } = supabase
-    ? await supabase
-        .from("profiles")
-        .select("city, account_type, full_name")
-        .eq("id", user.id)
-        .maybeSingle()
-    : { data: null };
+  const [{ data: profile }, taxonomy] = await Promise.all([
+    supabase
+      ? supabase
+          .from("profiles")
+          .select("city, account_type, full_name")
+          .eq("id", user.id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    getActiveTaxonomy(),
+  ]);
 
   const defaultCity =
     profile?.city || (user.user_metadata?.city as string) || "București";
@@ -113,7 +117,11 @@ export default async function AdaugaObiectPage() {
           </p>
         </div>
 
-        <ListingForm defaultCity={defaultCity} />
+        <ListingForm
+          defaultCity={defaultCity}
+          categories={taxonomy.categories}
+          cities={taxonomy.cities}
+        />
       </div>
     </div>
   );

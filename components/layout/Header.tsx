@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { Plus } from "lucide-react";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { SearchBar } from "@/components/layout/SearchBar";
@@ -13,14 +12,15 @@ import { isCurrentUserAdminAction } from "@/app/actions/admin";
  * Bara superioară orizontală (`Header.tsx` — Async Server Component).
  *
  * Explicație pentru dezvoltatori C / Java:
- * - Această componentă rulează pe server la fiecare cerere, verifică sesiunea
+ * - Această componentă rulează pe server la fiecare cerere (similar unui Controller
+ *   Spring care pregătește datele înainte de randarea paginii), verifică sesiunea
  *   activă din Supabase și profilul utilizatorului (`public.profiles`).
- * - Arhitectura vizuală (Varianta A — „Airbnb Pill”):
- *   1. Stânga: Breadcrumb (`RentA Store › Catalog & Închirieri`)
- *   2. Centru: `<SearchBar />` cu focus prin scurtătura `Ctrl K` / `⌘ K`
- *   3. Dreapta (doar 3 elemente curate):
- *      - Link discret `+ Listează` (`/listarile-mele/nou`)
- *      - Buton rotund icon-only `Favorite` cu badge flotant
+ * - Arhitectura vizuală (Varianta A — „Airbnb Pill”, fără duplicate):
+ *   1. Stânga: Identitatea de Brand (`<BrandLogo />`)
+ *   2. Centru: `<SearchBar />` (bară de căutare globală curată, cu focus rapid pe `Ctrl K` / `⌘ K`)
+ *   3. Dreapta desktop (doar acțiunile de cont — butonul `+ Listează` se află deja
+ *      în `SidebarRail` pe desktop și în `MobileNav` pe mobil):
+ *      - Clopoțelul `<NotificationBell />` (doar pentru utilizatorii autentificați)
  *      - `<UserMenu />` („Airbnb Pill”) sau butoanele `Autentificare` / `Cont Nou`
  */
 export async function Header() {
@@ -77,28 +77,15 @@ export async function Header() {
           <BrandLogo showTag={false} />
         </div>
 
-        {/* Centru: Bară de căutare globală cu scurtătura Ctrl K / ⌘ K */}
+        {/* Centru: Bară de căutare globală */}
         <SearchBar />
 
-        {/* Dreapta Desktop: Doar 3 elemente aerisite (+ Listează, Notificări, Airbnb Pill / Auth) */}
+        {/* Dreapta Desktop: Notificări și Airbnb Pill / Auth (butonul + Listează este în SidebarRail) */}
         <div className="hidden md:flex items-center gap-2.5">
-          {/* 1. Buton pronunțat + Listează (armonizat h-9 și rounded-full cu Notificări & UserMenu) */}
-          <Link
-            href="/listarile-mele/nou"
-            className="h-9 inline-flex items-center gap-1.5 px-4 rounded-full bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-sm hover:shadow transition-all"
-          >
-            <Plus
-              className="w-3.5 h-3.5 shrink-0"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-            <span>Listează</span>
-          </Link>
-
-          {/* 2. Clopoțel Notificări In-App (doar pentru utilizatorii autentificați) */}
+          {/* 1. Clopoțel Notificări In-App (doar pentru utilizatorii autentificați) */}
           {userEmail && <NotificationBell />}
 
-          {/* 3. UserMenu („Airbnb Pill”) sau Butoane Autentificare */}
+          {/* 2. UserMenu („Airbnb Pill”) sau Butoane Autentificare */}
           {userEmail ? (
             <UserMenu
               email={userEmail}

@@ -1,40 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Bike,
-  Camera,
   Check,
   ChevronDown,
-  Gamepad2,
   LayoutGrid,
-  Package,
-  PartyPopper,
-  Shirt,
-  Tent,
-  Wrench,
   type LucideIcon,
 } from "lucide-react";
 import { LISTING_CATEGORIES } from "@/lib/constants/categories";
-import type { CategorySlug } from "@/lib/types/database";
-
-/**
- * Mapare iconițe vectoriale (`lucide-react`) pentru categoriile din Hero-ul Homepage.
- *
- * Analogie C / Java:
- * Un `Map<CategorySlug, LucideIcon>` (HashMap imutabil) care asociază fiecărui
- * slug de categorie o componentă SVG curată și uniformă.
- */
-const CATEGORY_ICONS: Partial<Record<CategorySlug, LucideIcon>> = {
-  "scule-unelte": Wrench,
-  "foto-video": Camera,
-  "camping-outdoor": Tent,
-  "evenimente-party": PartyPopper,
-  electronice: Gamepad2,
-  vestimentar: Shirt,
-  "sport-timp-liber": Bike,
-  altele: Package,
-};
+import { getCategoryIconComponent } from "@/lib/constants/category-icons";
+import type { PlatformCategory } from "@/lib/types/database";
 
 interface CategoryItem {
   slug: string;
@@ -42,36 +17,49 @@ interface CategoryItem {
   Icon: LucideIcon;
 }
 
-const ALL_CATEGORY_ITEMS: readonly CategoryItem[] = [
-  {
-    slug: "",
-    label: "Toate categoriile",
-    Icon: LayoutGrid,
-  },
-  ...LISTING_CATEGORIES.map((cat) => ({
-    slug: cat.slug,
-    label: cat.label,
-    Icon: CATEGORY_ICONS[cat.slug] ?? Package,
-  })),
-];
+interface HeroCategorySelectProps {
+  /** Lista de categorii active din DB (`getActiveTaxonomy()`), cu fallback static. */
+  categories?: readonly Pick<
+    PlatformCategory,
+    "slug" | "label" | "icon_key"
+  >[];
+}
 
 /**
  * Dropdown custom cu iconițe `lucide-react` pentru selecția categoriei
  * în bara de căutare din Hero (`components/catalog/HeroCategorySelect.tsx`).
  *
- * Design:
- * - Aliniat 100% la lățimea butonului declanșator (`left-0 right-0 w-full`).
- * - Fără scrollbar vertical (`overflow-hidden rounded-2xl`), afișând toate cele
- *   8 categorii + opțiunea "Toate categoriile" cu colțuri perfect rotunjite.
+ * Explicație pentru C / Java:
+ * - Componenta primește `categories` opțional prin Props (analog unui parametru
+ *   injectat din Controller); dacă lipsește sau este gol, revine automat la
+ *   constanta statică `LISTING_CATEGORIES` pentru compatibilitate 100%.
+ * - Iconița fiecărei categorii este rezolvată dinamic prin `getCategoryIconComponent`.
  */
-export function HeroCategorySelect() {
+export function HeroCategorySelect({ categories }: HeroCategorySelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [selectedSlug, setSelectedSlug] = useState<string>("");
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const allCategoryItems: readonly CategoryItem[] = useMemo(() => {
+    const source =
+      categories && categories.length > 0 ? categories : LISTING_CATEGORIES;
+    return [
+      {
+        slug: "",
+        label: "Toate categoriile",
+        Icon: LayoutGrid,
+      },
+      ...source.map((cat) => ({
+        slug: String(cat.slug),
+        label: cat.label,
+        Icon: getCategoryIconComponent(cat.icon_key),
+      })),
+    ];
+  }, [categories]);
+
   const selectedItem =
-    ALL_CATEGORY_ITEMS.find((item) => item.slug === selectedSlug) ??
-    ALL_CATEGORY_ITEMS[0];
+    allCategoryItems.find((item) => item.slug === selectedSlug) ??
+    allCategoryItems[0];
   const SelectedIcon = selectedItem.Icon;
 
   useEffect(() => {
@@ -141,7 +129,7 @@ export function HeroCategorySelect() {
             aria-label="Selectează categoria"
             className="max-h-64 overflow-y-auto p-1.5 space-y-0.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-200 hover:[&::-webkit-scrollbar-thumb]:bg-slate-300"
           >
-            {ALL_CATEGORY_ITEMS.map((item, index) => {
+            {allCategoryItems.map((item, index) => {
               const ItemIcon = item.Icon;
               const isSelected = item.slug === selectedSlug;
               const isAllOption = index === 0;

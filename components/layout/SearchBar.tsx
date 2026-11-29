@@ -1,34 +1,51 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
 
 /**
  * Bara Centrală de Căutare (`components/layout/SearchBar.tsx` — Client Component).
  *
  * Explicație pentru dezvoltatori C / Java:
- * - Gândește-te la `useRef<HTMLInputElement>(null)` ca la un pointer direct către
+ * - Gândește-te la `usePathname()` ca la apelul `request.getRequestURI()` dintr-un
+ *   servlet Java / Spring MVC: ne returnează ruta curentă din browser (ex: `"/"`,
+ *   `"/catalog"`, `"/obiect/123"`).
+ * - De ce se ascunde automat pe Pagina Principală (`"/"`)?
+ *   Pagina Principală are deja în secțiunea Hero bara completă de căutare (cu text,
+ *   categorii cu iconițe și orașe). Dacă am afișa și bara din Header pe `"/"`,
+ *   utilizatorul ar vedea două bare de căutare una sub alta (dublare vizuală).
+ *   Prin guard-ul `if (isHomePage) return null;` (echivalentul unui early-return
+ *   care nu emite niciun nod DOM), garantăm că **fiecare pagină a aplicației are
+ *   exact o singură bară de căutare**: pe `"/"` rămâne doar cea din Hero, iar pe
+ *   restul paginilor (`/catalog`, `/obiect/[id]`, `/favorite`, `/profil`, etc.)
+ *   rămâne activă această bară din Header.
+ * - `useRef<HTMLInputElement>(null)` funcționează ca un pointer direct către
  *   elementul DOM `<input>` din browser.
- * - Prin `useEffect`, înregistrăm un `EventListener` global pe `window` pentru
+ * - Prin `useEffect`, atașăm un `EventListener` silențios pe `window` pentru
  *   scurtătura de tastatură `Ctrl + K` (Windows/Linux) sau `⌘ + K` (macOS),
- *   care mută focusul direct în caseta de căutare fără să mai folosești mouse-ul.
+ *   strict atunci când bara este vizibilă (`!isHomePage`).
+ * - Atenție la regula React (Rules of Hooks): toate hook-urile (`usePathname`,
+ *   `useRef`, `useEffect`) trebuie apelate necondiționat înainte de `if (isHomePage) return null;`.
  */
 export function SearchBar() {
+  const pathname = usePathname();
+  const isHomePage = pathname === "/";
   const inputRef = useRef<HTMLInputElement>(null);
-  const [shortcutLabel, setShortcutLabel] = useState<string>("Ctrl K");
 
   useEffect(() => {
-    // Detectăm dacă utilizatorul folosește macOS pentru a afișa simbolul `⌘ K`
-    if (
-      typeof navigator !== "undefined" &&
-      /Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
-    ) {
-      setShortcutLabel("⌘ K");
+    // Pe Pagina Principală (`/`), bara din Header nu este randată,
+    // deci nu atașăm listener-ul global de tastatură `Ctrl + K` / `⌘ + K`.
+    if (isHomePage) {
+      return;
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        if (!inputRef.current) {
+          return;
+        }
         e.preventDefault();
-        inputRef.current?.focus();
+        inputRef.current.focus();
       }
     };
 
@@ -36,7 +53,13 @@ export function SearchBar() {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, []);
+  }, [isHomePage]);
+
+  // Early-return: pe Pagina Principală (`/`) nu randăm bara de căutare în Header,
+  // deoarece Hero-ul are deja propria bară completă de căutare.
+  if (isHomePage) {
+    return null;
+  }
 
   return (
     <form
@@ -61,13 +84,10 @@ export function SearchBar() {
         ref={inputRef}
         type="search"
         name="q"
-        placeholder="Caută echipamente, unelte, #OBJ..."
+        placeholder="Caută echipamente, unelte, camere, corturi..."
         aria-label="Caută produse în catalog"
         className="w-full bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none"
       />
-      <kbd className="hidden lg:inline-flex items-center gap-0.5 px-2 py-0.5 text-[11px] font-mono font-medium text-ink-muted bg-white border border-slate-200 rounded-md shadow-2xs shrink-0">
-        {shortcutLabel}
-      </kbd>
     </form>
   );
 }

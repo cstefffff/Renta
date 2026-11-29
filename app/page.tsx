@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Building2, Search, User } from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { getActiveTaxonomy } from "@/lib/taxonomy/server";
 import { getPaginatedPublicListingsAction } from "@/app/actions/listings";
 import { EndlessCatalogGrid } from "@/components/catalog/EndlessCatalogGrid";
 import { HeroCategorySelect } from "@/components/catalog/HeroCategorySelect";
@@ -17,21 +18,21 @@ export const dynamic = "force-dynamic";
 const HOW_IT_WORKS_STEPS = [
   {
     step: "1",
-    title: "Găsești & rezervi online",
+    title: "Găsești și rezervi online",
     description:
-      "Alegi perioada dorită și vezi transparent prețul total și garanția returnabilă, fără costuri ascunse.",
+      "Alegi perioada dorită și vezi clar prețul total și garanția returnabilă, fără costuri ascunse.",
   },
   {
     step: "2",
-    title: "Predare sigură cu Proces-Verbal",
+    title: "Predare simplă și sigură",
     description:
-      "Încărcați poze de Check-in direct în aplicație, iar garanția rămâne protejată în Escrow.",
+      "Te întâlnești cu proprietarul, verificați împreună echipamentul și confirmați preluarea cu câteva poze direct din aplicație.",
   },
   {
     step: "3",
-    title: "Folosești & returnezi fără griji",
+    title: "Folosești și returnezi fără griji",
     description:
-      "La returnarea obiectului, garanția este eliberată integral și poți lăsa o recenzie verificată.",
+      "După ce returnezi obiectul în stare bună, primești garanția integral înapoi și poți lăsa o recenzie.",
   },
 ] as const;
 
@@ -60,13 +61,25 @@ export default async function HomePage({ searchParams }: HomePageProps) {
       ? rawSegment
       : "all";
 
-  const paginated = configured
-    ? await getPaginatedPublicListingsAction({
-        segment: activeSegment,
-        page: 1,
-        pageSize: 12,
-      })
-    : { items: [], totalCount: 0, page: 1, pageSize: 12, totalPages: 1 };
+  const [paginated, taxonomy] = await Promise.all([
+    configured
+      ? getPaginatedPublicListingsAction({
+          segment: activeSegment,
+          page: 1,
+          pageSize: 12,
+        })
+      : Promise.resolve({
+          items: [],
+          totalCount: 0,
+          page: 1,
+          pageSize: 12,
+          totalPages: 1,
+        }),
+    getActiveTaxonomy(),
+  ]);
+
+  const { categories, cities } = taxonomy;
+  const cityNames = cities.map((c) => c.name);
 
   const items: ListingWithDetails[] = Array.isArray(paginated.items)
     ? paginated.items
@@ -119,7 +132,8 @@ export default async function HomePage({ searchParams }: HomePageProps) {
           <span className="bg-ochre-light text-ochre font-semibold text-xs px-3 py-1 rounded-full inline-flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-ochre" />
             <span>
-              Închirieri sigure în România &middot; Garanție protejată în Escrow
+              Închirieri sigure în toată România &middot; Garanție 100%
+              returnabilă
             </span>
           </span>
         </div>
@@ -130,8 +144,9 @@ export default async function HomePage({ searchParams }: HomePageProps) {
           </h1>
 
           <p className="text-sm sm:text-base text-ink-muted leading-relaxed">
-            De la proprietari locali sau firme verificate — cu preț clar pe zi,
-            proces-verbal foto și garanție returnabilă.
+            Găsești rapid scule, camere foto, echipament de camping sau articole
+            pentru evenimente — de la persoane fizice și firme verificate, la
+            preț clar pe zi.
           </p>
         </div>
 
@@ -151,10 +166,10 @@ export default async function HomePage({ searchParams }: HomePageProps) {
             />
           </div>
           <div className="sm:col-span-3">
-            <HeroCategorySelect />
+            <HeroCategorySelect categories={categories} />
           </div>
           <div className="sm:col-span-2">
-            <HeroCitySelect />
+            <HeroCitySelect cities={cityNames} />
           </div>
           <div className="sm:col-span-2">
             <button

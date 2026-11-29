@@ -6,9 +6,10 @@ import { getSupabaseEnv } from "@/lib/supabase/config";
 import { checkRateLimit } from "@/lib/security/rate-limit";
 import { formatZodIssues } from "@/lib/validations/profile";
 import {
-  createListingSchema,
-  updateListingSchema,
+  buildCreateListingSchema,
+  buildUpdateListingSchema,
 } from "@/lib/validations/listings";
+import { getActiveCategorySlugs } from "@/lib/taxonomy/server";
 import type {
   AccountType,
   ActionResponse,
@@ -261,7 +262,8 @@ export async function createListingAction(
   ).trim();
   const externalImageUrl = String(formData.get("image_url") ?? "").trim();
 
-  const parsed = createListingSchema.safeParse({
+  const activeCategorySlugs = await getActiveCategorySlugs();
+  const parsed = buildCreateListingSchema(activeCategorySlugs).safeParse({
     title: rawTitle,
     description: rawDescription,
     category: rawCategory,
@@ -466,7 +468,8 @@ export async function updateListingAction(
   ).trim();
   const rawStatus = String(formData.get("status") ?? "").trim();
 
-  const parsed = updateListingSchema.safeParse({
+  const activeCategorySlugs = await getActiveCategorySlugs();
+  const parsed = buildUpdateListingSchema(activeCategorySlugs).safeParse({
     title: rawTitle,
     description: rawDescription,
     category: rawCategory,

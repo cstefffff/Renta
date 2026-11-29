@@ -17,15 +17,14 @@ import {
   User,
 } from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { getActiveTaxonomy } from "@/lib/taxonomy/server";
 import { getMyFullProfile, signOutAction } from "@/app/actions/auth";
 import { getMyListingsAction } from "@/app/actions/listings";
 import {
   ProfileForm,
   type ProfileData,
 } from "@/components/profile/ProfileForm";
-import { TrustVerificationCard } from "@/components/profile/TrustVerificationCard";
 import { GdprPrivacyPanel } from "@/components/profile/GdprPrivacyPanel";
-import { getCategoryLabel } from "@/lib/constants/categories";
 
 export const dynamic = "force-dynamic";
 
@@ -73,9 +72,10 @@ export default async function ProfilPage({
     );
   }
 
-  const [fullProfile, myListings] = await Promise.all([
+  const [fullProfile, myListings, taxonomy] = await Promise.all([
     getMyFullProfile(),
     getMyListingsAction(),
+    getActiveTaxonomy(),
   ]);
 
   if (!fullProfile) {
@@ -113,6 +113,12 @@ export default async function ProfilPage({
     full_name: profile.display_name,
     account_type: profile.account_type,
     company_cui: profile.company_cui ?? privateData?.company_cui ?? null,
+    company_legal_name:
+      (privateData as { company_legal_name?: string | null } | null)
+        ?.company_legal_name ?? null,
+    company_address:
+      (privateData as { company_address?: string | null } | null)
+        ?.company_address ?? null,
     city: profile.city || "București",
     phone: profile.phone ?? privateData?.phone ?? null,
     bio: profile.bio ?? null,
@@ -128,7 +134,6 @@ export default async function ProfilPage({
   const activeListingsCount = myListings.filter(
     (item) => item.status === "available"
   ).length;
-  const recentListings = myListings.slice(0, 3);
 
   // Calcul nivel de încredere (0%, 50%, 100%)
   const totalTrustSteps = isCompany ? 2 : 1;
@@ -310,7 +315,7 @@ export default async function ProfilPage({
         {/* KPI 1: Inventar Activ */}
         <Link
           href="/listarile-mele"
-          className="bg-white border border-slate-200/90 hover:border-ochre/40 rounded-2xl p-4 shadow-2xs flex items-center justify-between gap-3 group transition-all"
+          className="bg-white border border-slate-200/90 hover:border-ochre/50 hover:shadow-md rounded-2xl p-4 shadow-2xs flex items-center justify-between gap-3 group transition-all"
         >
           <div className="space-y-1">
             <span className="text-xs text-ink-muted font-medium">
@@ -322,6 +327,14 @@ export default async function ProfilPage({
                 active din {myListings.length}
               </span>
             </div>
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-ochre pt-0.5">
+              <span>Vezi inventarul</span>
+              <ArrowRight
+                className="w-3.5 h-3.5 shrink-0 transition-transform group-hover:translate-x-0.5"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+            </span>
           </div>
           <div className="w-10 h-10 rounded-xl bg-ochre-light text-ochre flex items-center justify-center shrink-0">
             <Package className="w-5 h-5" strokeWidth={1.8} aria-hidden="true" />
@@ -347,7 +360,9 @@ export default async function ProfilPage({
           <span className="text-[11px] text-ink-muted">
             {trustPercent === 100
               ? "Toate verificările sunt complete"
-              : "Completează verificările din dreapta"}
+              : isCompany
+                ? "Verifică telefonul și CUI-ul în profil"
+                : "Verifică telefonul în profil"}
           </span>
         </div>
 
@@ -383,25 +398,25 @@ export default async function ProfilPage({
           </div>
         </div>
 
-        {/* KPI 4: Plăți & Escrow */}
+        {/* KPI 4: Plăți & Facturi */}
         <Link
           href="/profil/plati"
-          className="bg-white border border-slate-200/90 hover:border-ochre/40 rounded-2xl p-4 shadow-2xs flex items-center justify-between gap-3 group transition-all"
+          className="bg-white border border-slate-200/90 hover:border-ochre/50 hover:shadow-md rounded-2xl p-4 shadow-2xs flex items-center justify-between gap-3 group transition-all"
         >
           <div className="space-y-1">
             <span className="text-xs text-ink-muted font-medium">
               Plăți &amp; Facturi
             </span>
             <div className="font-display text-base font-bold text-ink group-hover:text-ochre transition-colors flex items-center gap-1">
-              <span>Încasări 90% &amp; Escrow</span>
+              <span>Încasări &amp; Facturi</span>
               <ArrowRight
-                className="w-4 h-4 shrink-0"
+                className="w-4 h-4 shrink-0 transition-transform group-hover:translate-x-0.5"
                 strokeWidth={1.8}
                 aria-hidden="true"
               />
             </div>
             <span className="block text-[11px] text-ink-muted">
-              Stripe Connect &amp; RO e-Factura
+              Cont bancar, încasări 90% și facturi
             </span>
           </div>
           <div className="w-10 h-10 rounded-xl bg-ochre-light text-ochre flex items-center justify-center shrink-0">
@@ -414,9 +429,9 @@ export default async function ProfilPage({
         </Link>
       </section>
 
-      {/* 3. LAYOUT PRINCIPAL PE 2 COLOANE (Stânga 7 col: Formular & Inventar | Dreapta 5 col: Plăți, Verificare & GDPR) */}
+      {/* 3. LAYOUT PRINCIPAL PE 2 COLOANE (Stânga 7 col: Date Profil & Verificări | Dreapta 5 col: Plăți, Încasări & Facturi) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* COLOANA STÂNGA (7 / 12) — Editare Profil & Previzualizare Inventar */}
+        {/* COLOANA STÂNGA (7 / 12) — Datele Profilului */}
         <div className="lg:col-span-7 space-y-6">
           <section className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-7 shadow-sm space-y-6">
             <div className="border-b border-slate-100 pb-4 flex flex-wrap items-center justify-between gap-2">
@@ -433,110 +448,11 @@ export default async function ProfilPage({
               </span>
             </div>
 
-            <ProfileForm profile={profileData} />
-          </section>
-
-          {/* Previzualizare rapidă a obiectelor listate de utilizator */}
-          <section className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-sm space-y-4">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
-              <div>
-                <h2 className="font-display text-lg font-bold text-ink">
-                  Obiectele tale listate recent
-                </h2>
-                <p className="text-xs text-ink-muted">
-                  Administrare rapidă a echipamentelor publicate în catalog
-                </p>
-              </div>
-              <Link
-                href="/listarile-mele"
-                className="text-xs font-semibold text-ochre hover:underline inline-flex items-center gap-1"
-              >
-                <span>Vezi tot inventarul ({myListings.length})</span>
-                <ArrowRight
-                  className="w-3.5 h-3.5"
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
-              </Link>
-            </div>
-
-            {recentListings.length > 0 ? (
-              <div className="divide-y divide-slate-100">
-                {recentListings.map((item) => {
-                  const thumb = item.images?.[0]?.url || null;
-                  return (
-                    <div
-                      key={item.id}
-                      className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-12 h-12 rounded-xl bg-slate-100 overflow-hidden shrink-0 border border-slate-200/80 flex items-center justify-center">
-                          {thumb ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={thumb}
-                              alt={item.title}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <Package
-                              className="w-5 h-5 text-slate-400"
-                              strokeWidth={1.8}
-                              aria-hidden="true"
-                            />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <Link
-                            href={`/obiect/${item.id}`}
-                            className="font-display text-sm font-bold text-ink hover:text-ochre truncate block"
-                          >
-                            {item.title}
-                          </Link>
-                          <div className="text-xs text-ink-muted flex flex-wrap items-center gap-2 mt-0.5">
-                            <span>{getCategoryLabel(item.category)}</span>
-                            <span>&bull;</span>
-                            <strong className="text-ink">
-                              {Number(item.price_per_day).toFixed(0)} RON / zi
-                            </strong>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <Link
-                          href={`/listarile-mele/${item.id}/editeaza`}
-                          className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-ink text-xs font-semibold transition-colors"
-                        >
-                          Editează
-                        </Link>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="rounded-xl bg-slate-50/80 border border-slate-200/80 p-5 text-center space-y-2.5">
-                <p className="text-xs text-ink-muted">
-                  Nu ai listat încă niciun echipament spre închiriere.
-                </p>
-                <Link
-                  href="/listarile-mele/nou"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-ochre text-white text-xs font-semibold shadow-2xs hover:bg-ochre/90 transition-all"
-                >
-                  <Plus
-                    className="w-3.5 h-3.5"
-                    strokeWidth={2}
-                    aria-hidden="true"
-                  />
-                  <span>Adaugă primul tău obiect</span>
-                </Link>
-              </div>
-            )}
+            <ProfileForm profile={profileData} cities={taxonomy.cities} />
           </section>
         </div>
 
-        {/* COLOANA DREAPTA (5 / 12) — Verificare Identitate, Plăți & GDPR */}
+        {/* COLOANA DREAPTA (5 / 12) — Plăți, Încasări & Facturi */}
         <div className="lg:col-span-5 space-y-6">
           {/* Card Plăți, Încasări & Facturi */}
           <section className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-sm space-y-4">
@@ -554,7 +470,7 @@ export default async function ProfilPage({
                     Plăți, Încasări &amp; Facturi
                   </h2>
                   <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-ochre-light text-ochre">
-                    Escrow Activ
+                    Plăți protejate
                   </span>
                 </div>
                 <p className="text-xs text-ink-muted leading-relaxed">
@@ -583,9 +499,7 @@ export default async function ProfilPage({
                   aria-hidden="true"
                 />
                 <span>
-                  Garanțiile sunt păstrate în siguranță în{" "}
-                  <strong className="text-ink">Escrow</strong> pe durata
-                  închirierii
+                  Garanțiile sunt protejate pe toată durata închirierii
                 </span>
               </li>
               <li className="flex items-center gap-2">
@@ -594,10 +508,7 @@ export default async function ProfilPage({
                   strokeWidth={1.8}
                   aria-hidden="true"
                 />
-                <span>
-                  Facturi PDF &amp; export XML{" "}
-                  <strong className="text-ink">RO e-Factura</strong> incluse
-                </span>
+                <span>Facturi fiscale PDF generate automat</span>
               </li>
             </ul>
 
@@ -613,29 +524,11 @@ export default async function ProfilPage({
               />
             </Link>
           </section>
-
-          {/* Card Verificare Identitate (Telefon OTP & Business ANAF) */}
-          <TrustVerificationCard
-            initialPhone={profileData.phone}
-            phoneVerified={Boolean(profileData.phone_verified)}
-            accountType={profileData.account_type}
-            initialCui={profileData.company_cui}
-            kybVerified={Boolean(profileData.kyb_verified)}
-            companyName={
-              (privateData as { company_legal_name?: string | null } | null)
-                ?.company_legal_name ?? null
-            }
-            companyAddress={
-              (privateData as { company_address?: string | null } | null)
-                ?.company_address ?? null
-            }
-            layout="stack"
-          />
-
-          {/* Panou Controale GDPR */}
-          <GdprPrivacyPanel />
         </div>
       </div>
+
+      {/* 4. CONTROLUL DATELOR TALE (Compact, pe toată lățimea, în partea de jos) */}
+      <GdprPrivacyPanel />
     </div>
   );
 }
