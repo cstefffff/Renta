@@ -14,6 +14,13 @@ import type { NextConfig } from "next";
  *   (`X-Content-Type-Options: nosniff`) și downgrade HTTPS (`Strict-Transport-Security`).
  */
 const nextConfig: NextConfig = {
+  // Permite încărcarea mai multor fotografii într-un singur Server Action
+  // (limita implicită Next.js este 1 MB, insuficientă pentru imagini din formular).
+  experimental: {
+    serverActions: {
+      bodySizeLimit: "10mb",
+    },
+  },
   images: {
     remotePatterns: [
       {

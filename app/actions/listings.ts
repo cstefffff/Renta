@@ -10,6 +10,8 @@ import {
   buildUpdateListingSchema,
 } from "@/lib/validations/listings";
 import { getActiveCategorySlugs } from "@/lib/taxonomy/server";
+import { getCategoryLabel } from "@/lib/constants/categories";
+import { scoreListingSearchMatch } from "@/lib/utils/smart-search";
 import type {
   AccountType,
   ActionResponse,
@@ -42,7 +44,7 @@ export type { CatalogFilters };
  *   (`status = 'archived'`), păstrând integritatea contabilă a rezervărilor.
  */
 
-const MAX_IMAGES_PER_LISTING = 4;
+const MAX_IMAGES_PER_LISTING = 8;
 const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const PUBLIC_OWNER_SELECT =
@@ -403,7 +405,7 @@ export async function createListingAction(
   revalidatePath("/");
 
   return successResponse(
-    `Obiectul ${listing.catalog_code} ("${listing.title}") a fost publicat cu succes în catalog!`,
+    `Anunțul „${listing.title}” a fost publicat cu succes!`,
     listing
   );
 }
@@ -577,7 +579,7 @@ export async function updateListingAction(
     }
   }
 
-  // 2. Verificăm câte imagini mai are obiectul și încărcăm eventuale imagini noi (până la max 4 total)
+  // 2. Verificăm câte imagini mai are obiectul și încărcăm eventuale imagini noi (până la max 8 total)
   const { data: remainingImages } = await supabase
     .from("listing_images")
     .select("id, display_order")
@@ -670,7 +672,7 @@ export async function updateListingAction(
   revalidatePath("/");
 
   return successResponse(
-    `Fișa obiectului ${updatedListing.catalog_code} a fost actualizată cu succes!`,
+    `Anunțul „${updatedListing.title}” a fost actualizat cu succes!`,
     updatedListing as Listing
   );
 }
@@ -923,11 +925,16 @@ export async function getPaginatedPublicListingsAction(
     ? `owner:profiles!listings_owner_id_fkey!inner(${PUBLIC_OWNER_SELECT})`
     : `owner:profiles!listings_owner_id_fkey(${PUBLIC_OWNER_SELECT})`;
 
-  // Pe paginile 2+ (skipCount === true), selectăm doar coloanele afișate pe ObjectCard
-  // (fără `description`) și nu mai forțăm PostgreSQL să ruleze `COUNT(*)` la fiecare scroll.
-  const listingColumns = filters.skipCount
-    ? "id, catalog_code, owner_id, title, category, price_per_day, price_per_hour, deposit_ron, min_rental_days, cancellation_policy, rating_avg, rating_count, city, status, created_at, updated_at"
-    : "*";
+  const safeQ = filters.q ? filters.q.trim() : "";
+  const hasSearchQuery = safeQ.length > 0;
+
+  // Pe paginile 2+ fără căutare text (`skipCount === true`), selectăm doar coloanele
+  // afișate pe ObjectCard (fără `description`) și nu forțăm `COUNT(*)` în PostgreSQL.
+  // Când există `q`, selectăm întotdeauna `*` pentru a include și `description` în scoring.
+  const listingColumns =
+    !hasSearchQuery && filters.skipCount
+      ? "id, catalog_code, owner_id, title, category, price_per_day, price_per_hour, deposit_ron, min_rental_days, cancellation_policy, rating_avg, rating_count, city, status, created_at, updated_at"
+      : "*";
 
   let query = supabase
     .from("listings")
@@ -937,25 +944,12 @@ export async function getPaginatedPublicListingsAction(
       images:listing_images(id, listing_id, storage_path, url, display_order),
       ${ownerRelation}
     `,
-      filters.skipCount ? {} : { count: "exact" }
+      !hasSearchQuery && !filters.skipCount ? { count: "exact" } : {}
     )
     .eq("status", "available");
 
   if (hasSegmentFilter && filters.segment) {
     query = query.eq("owner.account_type", filters.segment);
-  }
-
-  if (filters.q && filters.q.trim().length > 0) {
-    const safeQ = filters.q
-      .trim()
-      .replace(/[,()]/g, " ")
-      .trim();
-
-    if (safeQ.length > 0) {
-      query = query.or(
-        `title.ilike.%${safeQ}%,description.ilike.%${safeQ}%,catalog_code.ilike.%${safeQ}%`
-      );
-    }
   }
 
   if (filters.category && filters.category !== "all") {
@@ -982,8 +976,95 @@ export async function getPaginatedPublicListingsAction(
     query = query.lte("price_per_day", filters.maxPrice);
   }
 
-  // Aplicăm ordonarea solicitată
   const sort = filters.sort ?? "newest";
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+
+  // ==========================================================================
+  // RAMURA A: Căutare Inteligentă în Limba Română (`hasSearchQuery === true`)
+  // ==========================================================================
+  // Încărcăm anunțurile eligibile filtrate structural în SQL (limit 500) și
+  // rulăm motorul `scoreListingSearchMatch` (fără diacritice, stemming românesc,
+  // toleranță la typo Levenshtein, căutare multi-cuvânt).
+  if (hasSearchQuery) {
+    const { data, error } = await query
+      .order("created_at", { ascending: false })
+      .limit(500);
+
+    if (error || !data) {
+      return emptyResult;
+    }
+
+    const mapped = data.map(mapRowToListingWithDetails);
+
+    const scored = mapped
+      .map((item) => ({
+        item,
+        score: scoreListingSearchMatch(
+          {
+            title: item.title,
+            description: item.description,
+            city: item.city,
+            category: item.category,
+            categoryLabel: getCategoryLabel(item.category),
+            catalog_code: item.catalog_code,
+          },
+          safeQ
+        ),
+      }))
+      .filter((entry) => entry.score > 0);
+
+    const compareCreatedDesc = (
+      a: ListingWithDetails,
+      b: ListingWithDetails
+    ) => (b.created_at ?? "").localeCompare(a.created_at ?? "");
+
+    scored.sort((a, b) => {
+      if (sort === "price_asc") {
+        const diff = a.item.price_per_day - b.item.price_per_day;
+        if (diff !== 0) return diff;
+        if (b.score !== a.score) return b.score - a.score;
+        return compareCreatedDesc(a.item, b.item);
+      }
+
+      if (sort === "price_desc") {
+        const diff = b.item.price_per_day - a.item.price_per_day;
+        if (diff !== 0) return diff;
+        if (b.score !== a.score) return b.score - a.score;
+        return compareCreatedDesc(a.item, b.item);
+      }
+
+      if (sort === "rating_desc") {
+        const ratingA = a.item.rating_avg ?? -1;
+        const ratingB = b.item.rating_avg ?? -1;
+        if (ratingB !== ratingA) return ratingB - ratingA;
+        const countDiff = (b.item.rating_count ?? 0) - (a.item.rating_count ?? 0);
+        if (countDiff !== 0) return countDiff;
+        if (b.score !== a.score) return b.score - a.score;
+        return compareCreatedDesc(a.item, b.item);
+      }
+
+      // Implicit (`newest`): ordonare după relevanța căutării descrescător, apoi cele mai noi
+      if (b.score !== a.score) return b.score - a.score;
+      return compareCreatedDesc(a.item, b.item);
+    });
+
+    const totalCount = scored.length;
+    const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+    const items = scored.slice(from, to + 1).map((entry) => entry.item);
+
+    return {
+      items,
+      totalCount,
+      page,
+      pageSize,
+      totalPages,
+    };
+  }
+
+  // ==========================================================================
+  // RAMURA B: Navigare standard fără `q` (100% SQL paginat, zero overhead)
+  // ==========================================================================
   if (sort === "price_asc") {
     query = query
       .order("price_per_day", { ascending: true })
@@ -1000,9 +1081,6 @@ export async function getPaginatedPublicListingsAction(
   } else {
     query = query.order("created_at", { ascending: false });
   }
-
-  const from = (page - 1) * pageSize;
-  const to = from + pageSize - 1;
 
   const { data, count, error } = await query.range(from, to);
 

@@ -257,3 +257,4 @@ export function generateEFacturaXmlPreview(invoice: InvoiceRecord): string {
     `</Invoice>`,
   ].join("\n");
 }
+

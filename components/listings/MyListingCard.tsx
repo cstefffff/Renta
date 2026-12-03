@@ -4,13 +4,23 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Loader2,
+  MapPin,
+  Package,
+  Pause,
+  Pencil,
+  Play,
+  Trash2,
+} from "lucide-react";
+import {
   toggleListingStatusAction,
   deleteListingAction,
 } from "@/app/actions/listings";
 import { getCategoryLabel } from "@/lib/constants/categories";
 
 /**
- * Interfața unui anunț (Listing) afișat în inventarul proprietarului.
+ * Interfața unui anunț (Listing) afișat în lista proprietarului.
+ * Analog C/Java: un DTO (Data Transfer Object) primit din Server Component.
  */
 export interface MyListingItem {
   id: string;
@@ -39,6 +49,15 @@ export interface MyListingItem {
   }[];
 }
 
+/**
+ * Card interactiv de anunț pentru proprietar — Client Component (`"use client"`).
+ *
+ * Explicație pentru dezvoltatori C / Java:
+ * Folosește `useState` pentru starea locală a acțiunilor (loading, confirmare ștergere,
+ * mesaje de feedback) și apelează Server Actions (`toggleListingStatusAction`,
+ * `deleteListingAction`), urmate de `router.refresh()` pentru reîmprospătarea datelor
+ * de pe server fără reload complet de pagină.
+ */
 export function MyListingCard({ item }: { item: MyListingItem }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -48,14 +67,14 @@ export function MyListingCard({ item }: { item: MyListingItem }) {
 
   const isAvailable = item.status === "available";
   const isArchived = item.status === "archived";
+
   const rawImageList = item.images || item.listing_images || [];
   const sortedImages = [...rawImageList].sort(
     (a, b) => (a.display_order ?? 0) - (b.display_order ?? 0)
   );
   const coverImage =
     sortedImages[0]?.url || sortedImages[0]?.image_url || null;
-  const catalogCode =
-    item.catalog_code || `#OBJ-${item.id.slice(0, 4).toUpperCase()}`;
+  const categoryLabel = getCategoryLabel(item.category);
 
   async function handleToggleStatus() {
     setBusy(true);
@@ -71,7 +90,7 @@ export function MyListingCard({ item }: { item: MyListingItem }) {
         router.refresh();
       }
     } catch {
-      setErrorMsg("Nu s-a putut schimba statusul obiectului.");
+      setErrorMsg("Nu s-a putut schimba statusul anunțului.");
     } finally {
       setBusy(false);
     }
@@ -89,169 +108,200 @@ export function MyListingCard({ item }: { item: MyListingItem }) {
         setBusy(false);
       } else {
         if (res?.data?.mode === "archived") {
-          setInfoMsg(res.message || "Obiectul a fost arhivat automat.");
+          setInfoMsg(res.message || "Anunțul a fost arhivat automat.");
           setConfirmDelete(false);
           setBusy(false);
         }
         router.refresh();
       }
     } catch {
-      setErrorMsg("Eroare la ștergerea obiectului din inventar.");
+      setErrorMsg("Eroare la ștergerea anunțului.");
       setBusy(false);
     }
   }
 
   return (
-    <article className="catalog-card flex flex-col justify-between overflow-hidden">
-      <div>
-        {/* Bara tehnică superioară: Cod Catalog + Badge Status */}
-        <div className="px-4 py-2.5 border-b border-ink/20 bg-cream-dark/50 flex items-center justify-between gap-2 font-mono text-xs">
-          <Link
-            href={`/obiect/${item.id}`}
-            className="font-bold text-ink hover:text-ochre underline underline-offset-4"
-          >
-            {catalogCode}
-          </Link>
-          <span
-            className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider border ${
-              isAvailable
-                ? "bg-emerald-900/10 border-emerald-800 text-emerald-900"
-                : isArchived
-                ? "bg-ink text-cream border-ink"
-                : "bg-cream border-ink/30 text-ink-muted"
-            }`}
-          >
-            {isAvailable
-              ? "● DISPONIBIL"
-              : isArchived
-              ? "▪ ARHIVAT"
-              : "○ INDISPONIBIL"}
-          </span>
-        </div>
-
-        {/* Imaginea Obiectului sau Schiță Tehnică Placeholder */}
-        <div className="relative h-48 w-full bg-cream border-b border-ink/20 overflow-hidden flex items-center justify-center">
+    <article className="rounded-2xl bg-white border border-slate-200/80 shadow-2xs p-3.5 flex flex-col">
+      {/* Zona superioară orizontală compactă: thumbnail pătrat + detalii esențiale */}
+      <div className="flex items-start gap-3">
+        <Link
+          href={`/obiect/${item.id}`}
+          className="group w-20 h-20 rounded-xl bg-slate-100 overflow-hidden shrink-0 block"
+        >
           {coverImage ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={coverImage}
               alt={item.title}
-              className="w-full h-full object-cover"
+              className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
             />
           ) : (
-            <div className="text-center p-4 space-y-1 font-mono text-xs text-ink-muted">
-              <div className="border border-dashed border-ink/30 px-3 py-2 inline-block">
-                [FĂRĂ FOTOGRAFIE // {catalogCode}]
-              </div>
-              <p className="text-[10px]">Fișă tehnică fără imagine atașată</p>
+            <div className="w-full h-full flex items-center justify-center text-slate-400">
+              <Package
+                className="w-6 h-6 text-slate-300"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
             </div>
           )}
+        </Link>
 
-          <span className="absolute bottom-2 left-2 bg-ink/90 text-cream font-mono text-[10px] uppercase px-2 py-0.5">
-            {getCategoryLabel(item.category)}
-          </span>
-        </div>
+        <div className="min-w-0 flex-1 flex flex-col gap-1">
+          {/* Rând 1: titlu + badge status */}
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <Link
+              href={`/obiect/${item.id}`}
+              className="font-display font-bold text-sm text-ink hover:text-ochre truncate transition-colors"
+            >
+              {item.title}
+            </Link>
 
-        {/* Corpul Fișei: Titlu, Locație, Descriere scurtă și Preț */}
-        <div className="p-4 space-y-2.5">
-          <div className="flex items-center justify-between font-mono text-[11px] text-ink-muted uppercase">
-            <span>
-              LOCAȚIE: <strong className="text-ink">{item.city}</strong>
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 border ${
+                isAvailable
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200/80"
+                  : "bg-slate-100 text-slate-600 border-slate-200/80"
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  isAvailable
+                    ? "bg-emerald-500"
+                    : isArchived
+                    ? "bg-slate-500"
+                    : "bg-slate-400"
+                }`}
+                aria-hidden="true"
+              />
+              {isAvailable ? "Disponibil" : isArchived ? "Arhivat" : "Pe pauză"}
             </span>
-            {item.deposit_ron && Number(item.deposit_ron) > 0 ? (
-              <span>
-                GARANȚIE:{" "}
-                <strong className="text-ink">
-                  {Number(item.deposit_ron).toFixed(0)} RON
-                </strong>
-              </span>
-            ) : null}
           </div>
 
-          <h3 className="font-display text-lg font-bold text-ink leading-snug line-clamp-2">
-            {item.title}
-          </h3>
+          {/* Rând 2: locație + categorie (o singură dată) */}
+          <div className="flex items-center gap-1 text-xs text-ink-muted min-w-0">
+            <MapPin
+              className="w-3.5 h-3.5 text-ochre shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <span className="truncate">
+              {item.city} &middot; {categoryLabel}
+            </span>
+          </div>
 
-          <p className="text-xs text-ink-muted line-clamp-2 leading-relaxed">
-            {item.description}
-          </p>
-
-          {/* Caseta de Tarifare */}
-          <div className="pt-2 border-t border-ink/15 flex items-baseline justify-between font-mono">
-            <div>
-              <span className="text-lg font-bold text-ink">
-                {Number(item.price_per_day).toFixed(0)} RON
+          {/* Rând 3: preț pe zi + garanție discretă */}
+          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 pt-0.5">
+            <span className="font-display font-extrabold text-sm text-ink">
+              {Number(item.price_per_day).toFixed(0)} RON
+            </span>
+            <span className="text-xs text-ink-muted">/ zi</span>
+            {item.deposit_ron && Number(item.deposit_ron) > 0 ? (
+              <span className="text-[11px] text-ink-muted">
+                &middot; Garanție {Number(item.deposit_ron).toFixed(0)} RON
               </span>
-              <span className="text-xs text-ink-muted"> / zi</span>
-            </div>
+            ) : null}
           </div>
         </div>
       </div>
 
-      {/* Subsolul Fișei: Acțiuni Rapide CRUD (Editează, Comută Status, Șterge/Arhivează) */}
-      <div className="p-4 pt-0 space-y-2">
-        {errorMsg && (
-          <div className="p-2 border border-red-800/40 bg-red-900/10 font-mono text-[11px] text-red-950">
-            {errorMsg}
-          </div>
-        )}
-        {infoMsg && (
-          <div className="p-2 border border-ochre bg-ochre-light font-mono text-[11px] text-ink">
-            {infoMsg}
-          </div>
-        )}
+      {/* Mesaje de eroare sau informare (ex. arhivare automată) */}
+      {errorMsg && (
+        <div className="mt-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+          {errorMsg}
+        </div>
+      )}
+      {infoMsg && (
+        <div className="mt-2.5 rounded-xl border border-ochre/30 bg-ochre-light px-3 py-2 text-xs text-ink">
+          {infoMsg}
+        </div>
+      )}
 
-        <div className="pt-3 border-t border-ink/15 flex flex-wrap items-center justify-between gap-2">
-          <Link
-            href={`/listarile-mele/${item.id}/editeaza`}
-            className="catalog-btn-secondary py-1.5 px-3 text-[11px]"
-          >
-            Editează
-          </Link>
+      {/* Bară compactă de acțiuni rapide */}
+      <div className="pt-2.5 mt-2.5 border-t border-slate-100 flex items-center gap-2">
+        {!confirmDelete ? (
+          <>
+            <Link
+              href={`/listarile-mele/${item.id}/editeaza`}
+              className="rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink px-3 py-1.5 flex-1 inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Pencil
+                className="w-3.5 h-3.5 shrink-0"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+              <span>Editează</span>
+            </Link>
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleToggleStatus}
-            className="catalog-btn-secondary flex-1 py-1.5 text-[11px]"
-          >
-            {busy
-              ? "Se aplică..."
-              : isAvailable
-              ? "Pauză (Indisponibil)"
-              : "Activează"}
-          </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleToggleStatus}
+              className="rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink px-3 py-1.5 flex-1 inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              {busy ? (
+                <Loader2
+                  className="w-3.5 h-3.5 animate-spin shrink-0"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+              ) : isAvailable ? (
+                <Pause
+                  className="w-3.5 h-3.5 shrink-0"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+              ) : (
+                <Play
+                  className="w-3.5 h-3.5 shrink-0"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+              )}
+              <span>
+                {busy ? "Se aplică..." : isAvailable ? "Pauză" : "Activează"}
+              </span>
+            </button>
 
-          {!confirmDelete ? (
             <button
               type="button"
               disabled={busy}
               onClick={() => setConfirmDelete(true)}
-              className="px-2.5 py-1.5 border border-ink/30 hover:border-red-800 hover:bg-red-900/10 hover:text-red-900 font-mono text-[11px] uppercase transition-colors"
+              aria-label="Șterge anunțul"
+              title="Șterge anunțul"
+              className="w-8 h-8 shrink-0 rounded-full border border-rose-200/80 bg-rose-50/60 hover:bg-rose-100 text-rose-600 inline-flex items-center justify-center transition-colors disabled:opacity-50"
             >
-              Șterge
+              <Trash2
+                className="w-3.5 h-3.5"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
             </button>
-          ) : (
-            <div className="flex items-center gap-1">
+          </>
+        ) : (
+          <div className="flex items-center justify-between gap-2 w-full">
+            <span className="text-xs font-medium text-rose-700">
+              Ștergi anunțul?
+            </span>
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 disabled={busy}
                 onClick={handleDelete}
-                className="px-2.5 py-1.5 bg-red-800 text-cream-light font-mono text-[11px] uppercase"
+                className="rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold px-3 py-1.5 transition-colors disabled:opacity-50"
               >
-                Confirmă
+                {busy ? "Se șterge..." : "Confirmă"}
               </button>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => setConfirmDelete(false)}
-                className="px-2 py-1.5 border border-ink/30 font-mono text-[11px]"
+                className="rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink px-3 py-1.5 transition-colors disabled:opacity-50"
               >
                 Nu
               </button>
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </article>
   );

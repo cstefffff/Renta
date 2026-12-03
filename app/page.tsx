@@ -157,13 +157,12 @@ export default async function HomePage({ searchParams }: HomePageProps) {
           className="relative bg-slate-50 border border-slate-200/90 rounded-2xl p-2 grid grid-cols-1 sm:grid-cols-12 gap-2"
         >
           <div className="sm:col-span-5">
-            {/* text-base (16px) pe mobil previne auto-zoom-ul forțat de iOS Safari la focus */}
             <input
               type="text"
               name="q"
               aria-label="Caută echipamente"
-              placeholder="Ce vrei să închiriezi? Ex: bormașină, cameră Sony, cort..."
-              className="w-full bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-ochre focus:ring-2 focus:ring-ochre/15 transition-all"
+              placeholder="Ce vrei să închiriezi? Ex: bormașină, cameră, cort..."
+              className="w-full bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 text-sm text-ink placeholder:text-xs sm:placeholder:text-sm placeholder:text-ink-muted focus:outline-none focus:border-ochre focus:ring-2 focus:ring-ochre/15 transition-all"
             />
           </div>
           <div className="sm:col-span-3">

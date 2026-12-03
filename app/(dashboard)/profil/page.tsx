@@ -143,10 +143,88 @@ export default async function ProfilPage({
   const trustPercent = Math.round(
     (completedTrustSteps / totalTrustSteps) * 100
   );
+  const reviewsCount = Number(profileData.rating_count ?? 0);
+  const avgRating = reviewsCount > 0 ? Number(profileData.rating_avg ?? 0) : 0;
 
   return (
-    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 space-y-6">
-      {/* 1. HERO CARD PROFIL — Estetica Modern Storefront */}
+    <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24 md:pb-10 space-y-4 sm:space-y-6">
+      {/* 1. BANDA DE SUMAR SUS (3 MINI-CARDURI KPI COMPACTE — Stil unitar cu /rezervarile-mele) */}
+      <section
+        aria-label="Sumar profil"
+        className="grid grid-cols-3 gap-2 sm:gap-3"
+      >
+        {/* KPI 1: Anunțuri active (clicabil către /listarile-mele) */}
+        <Link
+          href="/listarile-mele"
+          className="p-2.5 sm:p-3.5 rounded-2xl border bg-white border-slate-200/80 hover:border-ochre/40 shadow-2xs transition-all group block"
+        >
+          <div className="flex items-center gap-2">
+            <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-ochre-light text-ochre flex items-center justify-center shrink-0">
+              <Package
+                className="w-3.5 h-3.5 sm:w-4 sm:h-4"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+            </span>
+            <span className="text-lg sm:text-xl font-display font-extrabold text-ink group-hover:text-ochre transition-colors leading-none">
+              {activeListingsCount}
+            </span>
+          </div>
+          <div className="text-[11px] sm:text-xs font-medium text-ink-muted truncate mt-1.5">
+            Anunțuri
+          </div>
+        </Link>
+
+        {/* KPI 2: Nivel de verificare */}
+        <div className="p-2.5 sm:p-3.5 rounded-2xl border bg-white border-slate-200/80 shadow-2xs">
+          <div className="flex items-center gap-2">
+            <span
+              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 ${
+                trustPercent === 100
+                  ? "bg-emerald-50 text-emerald-600"
+                  : "bg-amber-50 text-amber-600"
+              }`}
+            >
+              <ShieldCheck
+                className="w-3.5 h-3.5 sm:w-4 sm:h-4"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+            </span>
+            <span className="text-lg sm:text-xl font-display font-extrabold text-ink leading-none">
+              {trustPercent}%
+            </span>
+          </div>
+          <div className="text-[11px] sm:text-xs font-medium text-ink-muted truncate mt-1.5">
+            Verificat
+          </div>
+        </div>
+
+        {/* KPI 3: Rating & Recenzii */}
+        <div className="p-2.5 sm:p-3.5 rounded-2xl border bg-white border-slate-200/80 shadow-2xs">
+          <div className="flex items-center gap-2">
+            <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-amber-50 text-amber-500 flex items-center justify-center shrink-0">
+              <Star
+                className="w-3.5 h-3.5 sm:w-4 sm:h-4"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+            </span>
+            <span className="text-lg sm:text-xl font-display font-extrabold text-ink leading-none">
+              {avgRating > 0 ? avgRating.toFixed(1) : "—"}
+            </span>
+          </div>
+          <div className="text-[11px] sm:text-xs font-medium text-ink-muted truncate mt-1.5">
+            {reviewsCount === 0
+              ? "Rating"
+              : reviewsCount === 1
+                ? "1 recenzie"
+                : `${reviewsCount} recenzii`}
+          </div>
+        </div>
+      </section>
+
+      {/* 2. HERO CARD PROFIL — Estetica Modern Storefront */}
       <section className="relative overflow-hidden rounded-2xl bg-white border border-slate-200/90 p-5 sm:p-7 shadow-sm">
         <div
           aria-hidden="true"
@@ -335,125 +413,6 @@ export default async function ProfilPage({
             </form>
           </div>
         </div>
-      </section>
-
-      {/* 2. BANDA DE SUMAR (4 CARDURI KPI — În stilul Homepage-ului) */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {/* KPI 1: Inventar Activ */}
-        <Link
-          href="/listarile-mele"
-          className="bg-white border border-slate-200/90 hover:border-ochre/50 hover:shadow-md rounded-2xl p-4 shadow-2xs flex items-center justify-between gap-3 group transition-all"
-        >
-          <div className="space-y-1">
-            <span className="text-xs text-ink-muted font-medium">
-              Obiecte în catalog
-            </span>
-            <div className="font-display text-2xl font-extrabold text-ink group-hover:text-ochre transition-colors">
-              {activeListingsCount}{" "}
-              <span className="text-xs font-normal text-ink-muted">
-                active din {myListings.length}
-              </span>
-            </div>
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-ochre pt-0.5">
-              <span>Vezi inventarul</span>
-              <ArrowRight
-                className="w-3.5 h-3.5 shrink-0 transition-transform group-hover:translate-x-0.5"
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
-            </span>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-ochre-light text-ochre flex items-center justify-center shrink-0">
-            <Package className="w-5 h-5" strokeWidth={1.8} aria-hidden="true" />
-          </div>
-        </Link>
-
-        {/* KPI 2: Nivel de Încredere */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-ink-muted font-medium">
-              Nivel de încredere
-            </span>
-            <span className="text-xs font-bold text-ochre">
-              {trustPercent}% verificat
-            </span>
-          </div>
-          <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-ochre rounded-full transition-all duration-300"
-              style={{ width: `${Math.max(12, trustPercent)}%` }}
-            />
-          </div>
-          <span className="text-[11px] text-ink-muted">
-            {trustPercent === 100
-              ? "Toate verificările sunt complete"
-              : isCompany
-                ? "Verifică telefonul și CUI-ul în profil"
-                : "Verifică telefonul în profil"}
-          </span>
-        </div>
-
-        {/* KPI 3: Reputație & Recenzii */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs flex items-center justify-between gap-3">
-          <div className="space-y-1">
-            <span className="text-xs text-ink-muted font-medium">
-              Reputație &amp; Rating
-            </span>
-            {profileData.rating_count && profileData.rating_count > 0 ? (
-              <div className="font-display text-2xl font-extrabold text-ink flex items-center gap-1.5">
-                <span>{Number(profileData.rating_avg ?? 0).toFixed(1)}</span>
-                <span className="text-xs font-normal text-ink-muted">
-                  ({profileData.rating_count}{" "}
-                  {profileData.rating_count === 1 ? "recenzie" : "recenzii"})
-                </span>
-              </div>
-            ) : (
-              <div className="font-display text-base font-bold text-ink">
-                Membru nou
-                <span className="block text-[11px] font-normal text-ink-muted">
-                  Fără recenzii momentan
-                </span>
-              </div>
-            )}
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-500 flex items-center justify-center shrink-0">
-            <Star
-              className="w-5 h-5 fill-amber-400 text-amber-400"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          </div>
-        </div>
-
-        {/* KPI 4: Plăți & Facturi */}
-        <Link
-          href="/profil/plati"
-          className="bg-white border border-slate-200/90 hover:border-ochre/50 hover:shadow-md rounded-2xl p-4 shadow-2xs flex items-center justify-between gap-3 group transition-all"
-        >
-          <div className="space-y-1">
-            <span className="text-xs text-ink-muted font-medium">
-              Plăți &amp; Facturi
-            </span>
-            <div className="font-display text-base font-bold text-ink group-hover:text-ochre transition-colors flex items-center gap-1">
-              <span>Încasări &amp; Facturi</span>
-              <ArrowRight
-                className="w-4 h-4 shrink-0 transition-transform group-hover:translate-x-0.5"
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
-            </div>
-            <span className="block text-[11px] text-ink-muted">
-              Cont bancar, încasări 90% și facturi
-            </span>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-ochre-light text-ochre flex items-center justify-center shrink-0">
-            <CreditCard
-              className="w-5 h-5"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          </div>
-        </Link>
       </section>
 
       {/* 3. LAYOUT PRINCIPAL PE 2 COLOANE (Stânga 7 col: Date Profil & Verificări | Dreapta 5 col: Plăți, Încasări & Facturi) */}

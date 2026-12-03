@@ -1,4 +1,6 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+import { ArrowRight, ChevronRight, Package } from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveTaxonomy } from "@/lib/taxonomy/server";
@@ -6,30 +8,45 @@ import { ListingForm } from "@/components/listings/ListingForm";
 
 export const dynamic = "force-dynamic";
 
+export const metadata: Metadata = {
+  title: "Listează un obiect | RentA",
+  description:
+    "Publică un obiect spre închiriere pe RentA: completează detaliile, stabilește prețul și adaugă fotografii.",
+};
+
 /**
  * Pagina de Adăugare Obiect Nou (`/listarile-mele/nou`) — Async Server Component.
  *
- * Verifică pe server dacă utilizatorul este autentificat, preia orașul său
- * implicit din tabela `public.profiles` și randează formularul de recepție
- * în inventar (`<ListingForm />`).
+ * Explicație pentru dezvoltatori C / Java:
+ * Această pagină rulează pe server la fiecare cerere (`force-dynamic`), verifică
+ * autentificarea utilizatorului, încarcă orașul implicit din profil și taxonomia
+ * activă (categorii și orașe), apoi transmite datele către `<ListingForm />`.
  */
 export default async function AdaugaObiectPage() {
   if (!isSupabaseConfigured()) {
     return (
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
-        <div className="catalog-card p-6 space-y-4">
-          <div className="font-mono text-xs text-ochre font-bold">
-            [CONFIGURARE NECESARĂ // #INV-CFG]
-          </div>
-          <h1 className="font-display text-2xl font-bold">
-            Conexiunea Supabase nu este configurată
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12 pb-24 md:pb-12">
+        <div className="rounded-2xl bg-white border border-slate-200/80 p-6 sm:p-8 shadow-2xs space-y-4">
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-ochre-light text-ochre text-xs font-semibold">
+            Configurare necesară
+          </span>
+          <h1 className="font-display text-2xl font-bold text-ink">
+            Conexiunea la baza de date nu este activă
           </h1>
-          <p className="text-sm text-ink-muted">
-            Pentru a publica obiecte în catalog, configurează mai întâi cheile
-            în <code className="font-mono">.env.local</code>.
+          <p className="text-sm text-ink-muted leading-relaxed">
+            Configurează variabilele de conectare Supabase pentru a putea
+            publica anunțuri noi.
           </p>
-          <Link href="/status-db" className="catalog-btn-primary">
-            Mergi la Diagnostic DB &rarr;
+          <Link
+            href="/status-db"
+            className="inline-flex items-center gap-2 rounded-full bg-ochre hover:bg-ochre-hover text-white font-semibold px-5 py-2.5 text-sm shadow-2xs transition-colors"
+          >
+            <span>Verifică starea conexiunii</span>
+            <ArrowRight
+              className="w-4 h-4 shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
           </Link>
         </div>
       </div>
@@ -45,24 +62,34 @@ export default async function AdaugaObiectPage() {
 
   if (!user) {
     return (
-      <div className="max-w-xl mx-auto px-4 sm:px-6 py-14">
-        <div className="catalog-card p-6 sm:p-8 space-y-4">
-          <div className="font-mono text-xs text-ochre font-bold">
-            [ACCES RESTRICȚIONAT // #INV-401]
+      <div className="max-w-xl mx-auto px-4 sm:px-6 py-14 pb-24 md:pb-12">
+        <div className="rounded-2xl bg-white border border-slate-200/80 p-6 sm:p-8 shadow-2xs space-y-4 text-center">
+          <div className="w-12 h-12 rounded-2xl bg-ochre-light text-ochre flex items-center justify-center mx-auto">
+            <Package
+              className="w-6 h-6"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
           </div>
           <h1 className="font-display text-2xl font-bold text-ink">
-            Autentificare necesară pentru listare
+            Autentifică-te pentru a lista un obiect
           </h1>
-          <p className="text-sm text-ink-muted">
-            Trebuie să fii autentificat în contul tău (Persoană Fizică sau Firmă
-            de Închirieri) pentru a adăuga un obiect în inventar.
+          <p className="text-sm text-ink-muted leading-relaxed">
+            Intră în contul tău RentA pentru a publica obiecte spre închiriere
+            și a primi rezervări.
           </p>
-          <div className="flex items-center gap-3 pt-2">
-            <Link href="/login" className="catalog-btn-primary">
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <Link
+              href="/login"
+              className="inline-flex items-center justify-center rounded-full bg-ochre hover:bg-ochre-hover text-white font-semibold px-5 py-2.5 text-sm shadow-2xs transition-colors"
+            >
               Autentificare
             </Link>
-            <Link href="/inregistrare" className="catalog-btn-secondary">
-              Creează Cont Nou
+            <Link
+              href="/inregistrare"
+              className="inline-flex items-center justify-center rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-ink font-semibold px-5 py-2.5 text-sm transition-colors"
+            >
+              Creează cont nou
             </Link>
           </div>
         </div>
@@ -74,7 +101,7 @@ export default async function AdaugaObiectPage() {
     supabase
       ? supabase
           .from("profiles")
-          .select("city, account_type, full_name")
+          .select("city")
           .eq("id", user.id)
           .maybeSingle()
       : Promise.resolve({ data: null }),
@@ -85,44 +112,46 @@ export default async function AdaugaObiectPage() {
     profile?.city || (user.user_metadata?.city as string) || "București";
 
   return (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10 space-y-6">
-      {/* Bară de navigare înapoi */}
-      <div className="flex items-center justify-between font-mono text-xs">
+    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24 md:pb-12 space-y-4">
+      {/* Breadcrumb discret */}
+      <nav
+        aria-label="Breadcrumb"
+        className="flex items-center gap-1.5 text-xs font-medium text-ink-muted"
+      >
+        <Link href="/" className="hover:text-ochre transition-colors">
+          Acasă
+        </Link>
+        <ChevronRight
+          className="w-3.5 h-3.5 text-slate-400 shrink-0"
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
         <Link
           href="/listarile-mele"
-          className="text-ink-muted hover:text-ink underline underline-offset-4"
+          className="hover:text-ochre transition-colors"
         >
-          &larr; Înapoi la Inventarul Meu
+          Anunțurile mele
         </Link>
-        <span className="text-ink-muted">FORMULAR RECEPȚIE // #INV-NEW</span>
-      </div>
-
-      {/* Cardul Formularului */}
-      <div className="catalog-card p-6 sm:p-8 space-y-6">
-        <div className="border-b border-ink/20 pb-4 space-y-1">
-          <div className="flex items-center justify-between font-mono text-xs text-ochre font-bold">
-            <span>FIȘĂ NOUĂ DE CATALOG // PUBLIC.LISTINGS</span>
-            <span>
-              {profile?.account_type === "company"
-                ? "CONT FIRMĂ (B2C)"
-                : "CONT P2P"}
-            </span>
-          </div>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-ink">
-            Adaugă Obiect în Inventar
-          </h1>
-          <p className="text-xs text-ink-muted">
-            Completează specificațiile tehnice, tariful pe zi și încarcă până la
-            4 fotografii clare ale obiectului.
-          </p>
-        </div>
-
-        <ListingForm
-          defaultCity={defaultCity}
-          categories={taxonomy.categories}
-          cities={taxonomy.cities}
+        <ChevronRight
+          className="w-3.5 h-3.5 text-slate-400 shrink-0"
+          strokeWidth={1.8}
+          aria-hidden="true"
         />
-      </div>
+        <span className="text-ink font-semibold">Listează obiect</span>
+      </nav>
+
+      {/* Antet compact pe un singur rând */}
+      <header className="flex items-center justify-between gap-2">
+        <h1 className="font-display text-xl sm:text-2xl font-extrabold text-ink tracking-tight">
+          Listează un obiect
+        </h1>
+      </header>
+
+      <ListingForm
+        defaultCity={defaultCity}
+        categories={taxonomy.categories}
+        cities={taxonomy.cities}
+      />
     </div>
   );
 }

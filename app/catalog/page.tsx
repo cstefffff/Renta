@@ -175,7 +175,7 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
             defaultValue={q}
             aria-label="Caută echipamente, unelte"
             placeholder="Caută echipamente, unelte..."
-            className="w-full bg-white border border-slate-200/90 rounded-xl pl-10 pr-3.5 py-2.5 text-base text-ink placeholder:text-ink-muted focus:outline-none focus:border-ochre focus:ring-2 focus:ring-ochre/15 transition-all shadow-2xs"
+            className="w-full bg-white border border-slate-200/90 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-ink placeholder:text-xs sm:placeholder:text-sm placeholder:text-ink-muted focus:outline-none focus:border-ochre focus:ring-2 focus:ring-ochre/15 transition-all shadow-2xs"
           />
         </div>
         <button
