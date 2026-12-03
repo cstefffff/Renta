@@ -878,10 +878,10 @@ export async function openDisputeAction(
   await dispatchNotification({
     userId: otherParticipantId,
     type: "dispute_opened",
-    title: "Dispută deschisă pentru o rezervare",
+    title: "Dispută deschisă",
     body: `Celălalt participant a deschis o dispută formală (sumă revendicată: ${normalizedAmount.toFixed(
       2
-    )} RON). Eliberarea garanției Escrow a fost blocată până la soluționare.`,
+    )} RON). Eliberarea garanției din plata protejată a fost blocată până la soluționare.`,
     actionUrl: `/rezervarile-mele/${bookingId}/disputa`,
     bookingId,
   });

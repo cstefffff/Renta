@@ -3,12 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { ArrowRight, Bell, CheckCheck } from "lucide-react";
 import {
   getMyNotificationsAction,
   markAllNotificationsReadAction,
   markNotificationReadAction,
 } from "@/app/actions/notifications";
 import type { NotificationRecord } from "@/lib/types/database";
+import {
+  formatNotificationBody,
+  formatNotificationTitle,
+} from "@/lib/utils/notification-format";
 
 /**
  * Clopoțel Notificări In-App pentru Header (`components/layout/NotificationBell.tsx`).
@@ -54,7 +59,7 @@ function getNotificationBody(n: NotificationRecord): string {
 function getShortTypeLabel(type: string): string {
   const t = type.toLowerCase();
   if (t.includes("payment") || t.includes("payout") || t.includes("escrow")) {
-    return "Plată / Escrow";
+    return "Plăți";
   }
   if (t.includes("dispute")) {
     return "Dispută";
@@ -65,13 +70,13 @@ function getShortTypeLabel(type: string): string {
   if (t.includes("booking")) {
     return "Rezervare";
   }
-  return "Sistem";
+  return "Actualizare";
 }
 
 function formatShortTimestamp(isoDate: string): string {
   try {
     return new Intl.DateTimeFormat("ro-RO", {
-      day: "2-digit",
+      day: "numeric",
       month: "short",
       hour: "2-digit",
       minute: "2-digit",
@@ -190,21 +195,13 @@ export function NotificationBell() {
         aria-expanded={open}
         aria-label="Notificări"
         title="Notificări"
-        className="relative w-9 h-9 rounded-full border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 flex items-center justify-center text-ink-muted hover:text-ink transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ochre"
+        className="relative w-9 h-9 rounded-full border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 flex items-center justify-center text-ink-muted hover:text-ink transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ochre"
       >
-        <svg
-          className="w-4 h-4"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+        <Bell
+          className="w-4 h-4 shrink-0"
+          strokeWidth={1.8}
           aria-hidden="true"
-        >
-          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-          <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-        </svg>
+        />
 
         {unreadCount > 0 && (
           <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-ochre text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white">
@@ -213,16 +210,16 @@ export function NotificationBell() {
         )}
       </button>
 
-      {/* Dropdown Flotant */}
+      {/* Panou Dropdown — pe mobil se ancorează sigur la viewport (`inset-x-3`) fără overflow orizontal */}
       {open && (
         <div
           role="dialog"
           aria-label="Panou notificări"
-          className="absolute right-0 top-full mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200/90 bg-white shadow-xl z-50 overflow-hidden"
+          className="fixed inset-x-3 top-[4.25rem] sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-slate-200/90 bg-white shadow-xl z-50 overflow-hidden"
         >
           {/* Antet Dropdown */}
           <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <span className="font-display font-bold text-sm text-ink">
                 Notificări
               </span>
@@ -238,44 +235,59 @@ export function NotificationBell() {
                 type="button"
                 onClick={handleMarkAllRead}
                 disabled={markingAll}
-                className="text-[11px] font-semibold text-ochre hover:text-ochre-hover disabled:opacity-50 transition-colors"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-ochre hover:text-ochre-hover disabled:opacity-50 transition-colors cursor-pointer shrink-0"
               >
-                {markingAll ? "Se actualizează..." : "Marchează toate citite"}
+                <CheckCheck
+                  className="w-3.5 h-3.5 shrink-0"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <span>
+                  {markingAll ? "Se actualizează..." : "Marchează citite"}
+                </span>
               </button>
             )}
           </div>
 
           {/* Listă Notificări */}
-          <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+          <div className="max-h-[min(24rem,65vh)] overflow-y-auto divide-y divide-slate-100">
             {loading ? (
               <div className="px-4 py-8 text-center text-xs text-ink-muted">
                 Se încarcă notificările...
               </div>
             ) : notifications.length === 0 ? (
-              <div className="px-4 py-8 text-center space-y-1.5">
-                <p className="text-sm font-semibold text-ink">
+              <div className="px-5 py-8 text-center space-y-2">
+                <div className="w-9 h-9 rounded-xl bg-slate-100 text-ink-muted flex items-center justify-center mx-auto">
+                  <Bell
+                    className="w-4 h-4"
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                </div>
+                <p className="font-display text-sm font-semibold text-ink">
                   Nicio notificare încă
                 </p>
-                <p className="text-xs text-ink-muted">
-                  Vei vedea aici actualizările despre rezervări, plăți Escrow,
-                  dispute și recenzii.
+                <p className="text-xs text-ink-muted leading-relaxed">
+                  Vei vedea aici actualizările despre rezervări, plăți
+                  protejate, recenzii și dispute.
                 </p>
               </div>
             ) : (
               notifications.map((n) => {
                 const read = isNotificationRead(n);
-                const body = getNotificationBody(n);
+                const title = formatNotificationTitle(n.title);
+                const body = formatNotificationBody(getNotificationBody(n));
 
                 return (
                   <button
                     key={n.id}
                     type="button"
                     onClick={() => void handleNotificationClick(n)}
-                    className={`w-full text-left px-4 py-3 flex items-start gap-3 hover:bg-slate-50 transition-colors ${
-                      read ? "bg-white" : "bg-ochre-light/40"
+                    className={`w-full text-left px-4 py-3 flex items-start gap-2.5 hover:bg-slate-50 transition-colors cursor-pointer ${
+                      read ? "bg-white" : "bg-ochre-light/25"
                     }`}
                   >
-                    {/* Indicator stare necitită (punct verde-smarald) */}
+                    {/* Indicator subtil pentru notificările necitite */}
                     <span
                       aria-hidden="true"
                       className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
@@ -283,9 +295,9 @@ export function NotificationBell() {
                       }`}
                     />
 
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-mono uppercase tracking-wider font-semibold text-ochre">
+                        <span className="text-[11px] font-semibold text-ochre">
                           {getShortTypeLabel(String(n.type))}
                         </span>
                         <span className="text-[11px] text-ink-light shrink-0">
@@ -300,7 +312,7 @@ export function NotificationBell() {
                             : "font-bold text-ink"
                         }`}
                       >
-                        {n.title}
+                        {title}
                       </p>
 
                       {body && (
@@ -320,9 +332,14 @@ export function NotificationBell() {
             <Link
               href="/notificari"
               onClick={() => setOpen(false)}
-              className="block w-full text-center text-xs font-semibold text-ochre hover:text-ochre-hover transition-colors py-1"
+              className="inline-flex items-center justify-center gap-1.5 w-full text-xs font-semibold text-ochre hover:text-ochre-hover transition-colors py-1"
             >
-              Vezi toate notificările &rarr;
+              <span>Vezi toate notificările</span>
+              <ArrowRight
+                className="w-3.5 h-3.5 shrink-0"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
             </Link>
           </div>
         </div>

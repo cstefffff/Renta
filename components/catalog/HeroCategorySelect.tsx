@@ -99,7 +99,7 @@ export function HeroCategorySelect({ categories }: HeroCategorySelectProps) {
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`w-full bg-white border rounded-xl px-3.5 py-2.5 text-sm text-ink flex items-center justify-between gap-2 transition-all cursor-pointer ${
+        className={`w-full min-h-[44px] sm:min-h-0 bg-white border rounded-xl px-3.5 py-2.5 text-sm text-ink flex items-center justify-between gap-2 transition-all cursor-pointer ${
           isOpen
             ? "border-ochre ring-2 ring-ochre/15"
             : "border-slate-200/90 hover:border-slate-300"
@@ -123,7 +123,7 @@ export function HeroCategorySelect({ categories }: HeroCategorySelectProps) {
       </button>
 
       {isOpen && (
-        <div className="absolute left-0 right-0 w-full min-w-[250px] top-full mt-2 z-40 bg-white border border-slate-200/90 rounded-2xl shadow-xl ring-1 ring-slate-900/5 overflow-hidden">
+        <div className="absolute left-0 right-0 w-full sm:min-w-[250px] top-full mt-2 z-40 bg-white border border-slate-200/90 rounded-2xl shadow-xl ring-1 ring-slate-900/5 overflow-hidden">
           <div
             role="listbox"
             aria-label="Selectează categoria"
@@ -149,7 +149,7 @@ export function HeroCategorySelect({ categories }: HeroCategorySelectProps) {
                       setSelectedSlug(item.slug);
                       setIsOpen(false);
                     }}
-                    className={`group w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-xl text-left text-[13px] transition-all cursor-pointer ${
+                    className={`group w-full min-h-[44px] sm:min-h-0 flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-xl text-left text-[13px] transition-all cursor-pointer ${
                       isSelected
                         ? "bg-ochre-light/80 text-ochre font-semibold"
                         : "text-ink hover:bg-slate-50 font-medium"
@@ -175,7 +175,7 @@ export function HeroCategorySelect({ categories }: HeroCategorySelectProps) {
                     {isSelected && (
                       <Check
                         className="w-4 h-4 text-ochre shrink-0"
-                        strokeWidth={2}
+                        strokeWidth={1.8}
                         aria-hidden="true"
                       />
                     )}

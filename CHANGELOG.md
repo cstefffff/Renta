@@ -4,6 +4,72 @@ Toate modificările notabile, deciziile arhitecturale și validările QA ale pla
 
 ---
 
+## [v1.6.1-mobile-menu-and-notifications-polish] — 2026-12-03
+### Rafinat (Faza 17 — Mobile-First Polish: Meniu Mobil Unitar, `/notificari` & `NotificationBell`)
+- **Meniu Mobil Unificat stil Aplicație Nativă (`components/layout/MobileNav.tsx`)** (`renta-frontend`):
+  - Grupare unitară a secțiunilor (*Explorează*, *Închiriez*, *Ofer spre închiriere*, *Contul meu*) în carduri `rounded-2xl` cu divizoare fine, toate elementele aliniate la stânga cu target tactil `min-h-[44px]` și indicator `ChevronRight` (`lucide-react`).
+  - Optimizare copywriting denumiri în meniul mobil pentru claritate naturală: `Toate obiectele`, `Personal`, `Business`, `Închiriez`, `Favorite`, `Ofer spre închiriere`, `Anunțurile mele`, `Listează un obiect`, `Contul meu`, `Profil și setări`, `Administrare`, `Deconectare`.
+  - Card de identitate profil clicabil către `/profil`, eliminată bara de căutare din meniul mobil pentru un meniu mai curat și compact, și buton de delogare cu iconiță `LogOut` (exclusiv `lucide-react`, **0 emoji-uri**).
+  - Fix UX scroll & poziționare: sigilat gap-ul de 1px sub header (`top-[63px]`), limită de înălțime sigură `max-h-[calc(100dvh-8.5rem)]` pentru compatibilitate cu `MobileBottomNav` și scroll lock prin interceptare `wheel`/`touchmove` (compatibil cu `position: sticky` pe `Header`).
+- **Redesign Modern & Compactare Tip Inbox `/notificari` (`app/(dashboard)/notificari/page.tsx`, `components/notifications/NotificationsPageClient.tsx`)** (`renta-frontend`):
+  - Eliminat tot jargonul tehnic user-facing (`#NOTIF-CENTER`, `Escrow`, bannerul `MOD IN-APP SANDBOX GRATUIT / RESEND_API_KEY`) și înlocuit SVG-urile inline cu iconițe `lucide-react` (`Calendar`, `CreditCard`, `AlertTriangle`, `Star`, `Bell`, `CheckCheck`, `Check`, `ChevronRight`, `ArrowRight`).
+  - Layout compact tip inbox: antet pe un singur rând fără subtitlu (cu linkuri rapide `Rezervări` și `Profil`), tab-uri segmentate (`Toate` / `Necitite`) inline cu acțiunea `Citește tot` (`Marchează tot ca citit` pe desktop), listă unificată cu divizoare fine (`divide-y`), rânduri clicabile cu suport tastatură (`role="button"`, `tabIndex={0}`, `Enter`/`Space`), indicator `ChevronRight`, actualizare optimistă și `pb-24 md:pb-12`.
+- **Dropdown Mobile-Safe `NotificationBell` (`components/layout/NotificationBell.tsx`)** (`renta-frontend`):
+  - Trecut la iconițe `lucide-react`, etichete naturale (fără `Escrow`) și ancorare responsive `fixed inset-x-3 top-[4.25rem] sm:absolute ... max-w-[calc(100vw-1.5rem)]` pentru zero overflow orizontal pe ecrane înguste.
+- **Curățare Titluri & Texte Notificări Backend + Frontend (`app/actions/bookings.ts`, `app/actions/payments.ts`, `app/actions/reviews.ts`, `app/actions/trust.ts`, `lib/utils/notification-format.ts`, `components/notifications/NotificationsPageClient.tsx`, `components/layout/NotificationBell.tsx`, `components/bookings/BookingWidget.tsx`)** (`renta-backend` + `renta-frontend`):
+  - Eliminate codurile `#REZ-XXXX` din titlurile notificărilor, cardul de confirmare rezervare (`BookingWidget.tsx`) și mesajele de status/confirmare din `bookings.ts`, incluzând denumirea produsului (`listing.title`) în mesajul de confirmare a rezervării, plus corectarea acordului gramatical `1 zi` / `N zile` și eliminarea jargonului `Escrow` / `payout net` din mesajele emise pe server pentru toate notificările noi.
+  - Adăugat utilitarul pur `lib/utils/notification-format.ts` (`formatNotificationTitle`, `formatNotificationBody`), integrat în `NotificationsPageClient.tsx` și `NotificationBell.tsx`, care normalizează și notificările existente din baza de date la afișare.
+- **Simplificare Compactă `/favorite` (`app/favorite/page.tsx`)** (`renta-frontend`):
+  - Antet pe un singur rând fără subtitlu (cu acțiuni `Catalog` și `Golește`), tab-uri segmentate naturale (`Toate`, `Personal`, `Business`), stare goală compactă și iconițe exclusiv `lucide-react` (**0 emoji-uri**, fără `COLECȚIA TA // FAVORITE`, `P2P`, `B2C`).
+  - Grilă mobilă compactă `grid-cols-2 md:grid-cols-3 xl:grid-cols-4` (inclusiv pe skeleton) și spațiere inferioară `pb-24 md:pb-12` compatibilă cu `MobileBottomNav`.
+- **Simplificare & Modernizare Compactă `/rezervarile-mele` (`app/(dashboard)/rezervarile-mele/page.tsx`, `components/bookings/BookingsDashboardClient.tsx`, `components/bookings/BookingsCalendar.tsx`, `components/bookings/BookingCard.tsx`)** (`renta-frontend`):
+  - Antet compact pe un singur rând fără Hero uriaș (breadcrumb discret, titlu `Rezervări`, linkuri rapide `Anunțurile mele` / `Catalog`), spațiere `pb-24 md:pb-12` și protecție de autentificare server-side intactă.
+  - 3 mini-carduri KPI interactive (`În așteptare`, `Active`, `Finalizate`) cu filtrare rapidă toggle pe click (`aria-pressed`).
+  - Calendar lunar (`BookingsCalendar` varianta `compact`, cu `hideSelectedDaySummary`) poziționat direct în partea de sus a paginii pe mobil (cu buton toggle `Ascunde calendar` / `Arată calendar`) și sticky în stânga pe desktop (`lg:col-span-5`), cu filtrare live pe ziua selectată și exact **3 coduri de culoare 1:1 cu KPI-urile** (`În așteptare` amber, `Activă` emerald unificat pentru toate rezervările active, `Finalizată` slate — eliminat codul albastru `Închiriat de tine`).
+  - Carduri de rezervare compactate (`BookingCard.tsx`): eliminat `#REZ-XXXX` din antet și butonul separat `Vezi anunțul` (titlul + miniatura duc direct la anunț), bandă unificată pentru preț + status plată (în loc de 2 cutii separate), acțiuni compacte (`py-2 text-xs`), păstrând intacte toate acțiunile de business (acceptă/refuză, finalizează, plată/garanție, proces-verbal, dispută, recenzie).
+  - Tab-uri compacte tip segmented control (`Toate`, `Primite`, `Trimise`) cu navigare completă din tastatură (`ARIA tablist`) și chip-uri discrete de reset pentru filtrele active (**0 emoji-uri**, **0 jargon tehnic**).
+- **Redesign Complet & Curățare Pagina Anunțului `/obiect/[id]` (`app/obiect/[id]/page.tsx`, `components/catalog/FavoriteButton.tsx`, `components/listings/ProductGallery.tsx`, `components/bookings/BookingWidget.tsx`, `components/bookings/MobileStickyBookingBar.tsx`)** (`renta-frontend`):
+  - Ordine naturală mobile-first (fără duplicarea `BookingWidget` în DOM, prin `lg:grid-cols-12` + `lg:row-span-2 lg:sticky lg:top-24`): top bar discret (`Catalog > Categorie`), **Galerie Foto prima** (`ProductGallery`), Antet produs (badge-uri `Disponibil`/`Business`/`Personal`/Categorie, titlu, oraș + rating cu `FavoriteButton` `variant="icon-md"`, buton rotund `40x40px` doar cu inimioară, aliniat în dreapta rândului cu orașul), bandă compactă de Detalii esențiale (Garanție, Durată minimă cu pluralizare corectă `1 zi` / `N zile`, Politică de anulare), Descriere, Card Proprietar (inițiale, link profil, Verificat, rating, bio, `ReportListingButton`), `BookingWidget` (cu font rafinat `text-sm placeholder:text-xs` pe câmpul de mesaj către proprietar) și Recenzii — cu spațiere `pb-24 lg:pb-12` compatibilă cu `MobileStickyBookingBar`.
+  - Curățare completă UI în `ProductGallery.tsx`, `BookingWidget.tsx` și `MobileStickyBookingBar.tsx`: **0 emoji-uri** (exclusiv `lucide-react`) și **0 jargon tehnic user-facing** (fără `#OBJ-`, `#CAT-`, `#REV-LOG`, `Escrow`, `Sandbox`, `P2P`, `B2C`), păstrând 100% intactă logica de rezervare (`createBookingAction`, validare `minRentalDays`, detecție suprapuneri `unavailableRanges`, calcul automat total + comision 10% + garanție).
+- **Calendar Custom RentA de Selecție Interval (`components/bookings/DateRangePicker.tsx`, `components/bookings/BookingWidget.tsx`)** (`renta-frontend`):
+  - Înlocuite `<input type="date">` native din `BookingWidget.tsx` cu componenta controlată `DateRangePicker.tsx` (trigger compact `Preluare | Returnare` + panou calendar inline mobile-safe fără overflow orizontal, navigare pe luni cu blocare în trecut și buton `Azi`, mini-legendă `Selectat` / `Indisponibil` + buton `Gata`, exclusiv `lucide-react`, **0 emoji-uri**, **0 jargon tehnic**).
+  - Comparații 100% timezone-safe pe chei locale `YYYY-MM-DD` (fără shift UTC, `getTodayLocalKey()`, `getMonthGridCells()`, `parseDateKey()`), hidratare deterministă fără mismatch SSR, blocare automată a zilelor din trecut și a intervalelor din `unavailableRanges`, protecție împotriva selectării unui interval care traversează zile ocupate și păstrarea intactă a întregii logici de rezervare (`createBookingAction`, `minRentalDays`, calcul total + comision 10% + garanție).
+- **Simplificare UI Exclusiv la Tarif pe Zi (`components/catalog/ObjectCard.tsx`, `app/obiect/[id]/page.tsx`, `components/bookings/BookingWidget.tsx`, `components/listings/ListingForm.tsx`, `components/listings/MyListingCard.tsx`)** (`renta-frontend`):
+  - Eliminată complet afișarea și introducerea tarifului `RON / oră` din interfața utilizator (carduri catalog, pagina de detaliu `/obiect/[id]`, widget de rezervare, formularul de listare/editare și cardurile din `/listarile-mele`), păstrând o prezentare unitară și clară exclusiv pe tarif/zi (`RON / zi`).
+  - Coloana DB `price_per_hour` și tipurile asociate din backend/interfețe rămân păstrate opțional (`nullable`) pentru compatibilitate completă cu datele existente, fără migrație distructivă.
+- **Verificare QA (`renta-qa-tracker`)**:
+  - `npx.cmd tsc --noEmit`: **0 erori TypeScript** (`exit code 0`).
+  - `npm.cmd run test`: **36 / 36 teste Vitest PASS** (`booking-dates.test.ts` 12, `invoicing-and-security.test.ts` 7, `validations.test.ts` 17 — `exit code 0`).
+  - Audit UI & Securitate: confirmat **0 emoji-uri**, **0 jargon tehnic user-facing** (`#OBJ-`, `#CAT-`, `#REV-LOG`, `Escrow`, `payout net`, `Sandbox`, `RESEND_API_KEY`, `#NOTIF`, `#REZ-XXXX` în titluri notificări și antet `BookingCard`, `COLECȚIA TA // FAVORITE`, `P2P`, `B2C`), **0 afișări/input-uri `RON / oră` în UI** (cu `price_per_hour` păstrat opțional în DB pentru compatibilitate), ordinea naturală pe mobil + `pb-24 lg:pb-12` pe `/obiect/[id]`, date timezone-safe `YYYY-MM-DD` + blocare zile din trecut și `unavailableRanges` în `DateRangePicker.tsx`, logica `BookingWidget` (`createBookingAction`, suprapuneri date, calcul preț/garanție) și toate acțiunile de business din `BookingCard` intacte, `pb-24 md:pb-12` și verificare sesiune server-side intactă.
+
+---
+
+## [v1.6.0-mobile-first-experience] — 2026-12-03
+### Adăugat & Optimizat (Faza 17: Optimizare & Experiență Mobile-First — `M17.1` – `M17.6`)
+- **`M17.1` — Fundație Viewport, Safe-Area iOS & Anti-Zoom Input (`app/layout.tsx`, `app/globals.css`)** (`renta-frontend`):
+  - Configurat `export const viewport: Viewport` cu `viewportFit: "cover"` și `themeColor: "#109E82"` în `app/layout.tsx` pentru suport complet pe ecrane cu notch / Dynamic Island.
+  - Adăugate utilitarele CSS `.pb-safe` (`padding-bottom: env(safe-area-inset-bottom, 0px)`) și `.no-scrollbar` în `app/globals.css`, iar `.catalog-input` folosește `text-base sm:text-sm` (`16px` pe mobil) pentru a preveni auto-zoom-ul Safari pe iOS la focus.
+- **`M17.2` — Navigație Mobilă Globală (`components/layout/MobileBottomNav.tsx`, `components/layout/Header.tsx`, `components/layout/MobileNav.tsx`)** (`renta-frontend`):
+  - Creată bara globală de navigare jos `MobileBottomNav.tsx` (`md:hidden`, 5 tab-uri: *Acasă*, *Catalog*, *Listează*, *Rezervări*, *Profil*, cu `.pb-safe`, iconițe `lucide-react`, **0 emoji-uri**), ascunsă automat pe `/obiect/*` (pentru a lăsa loc barei sticky de rezervare) și pe `/login`, `/inregistrare`.
+  - Activat clopoțelul `NotificationBell` și pe ecranele mobile în `Header.tsx` și adăugat backdrop semi-transparent + scroll intern (`overflow-y-auto`) în meniul mobil `MobileNav.tsx`.
+- **`M17.3` — Homepage & Catalog Mobile-First (`app/page.tsx`, `app/catalog/page.tsx`, `components/catalog/EndlessCatalogGrid.tsx`, `components/catalog/FilterBar.tsx`)** (`renta-frontend`):
+  - Trecut feed-ul de produse din `EndlessCatalogGrid.tsx` la grilă compactă `grid-cols-2` pe mobil pentru descoperire rapidă a obiectelor.
+  - Adăugat carusel orizontal cu `snap-x` în `app/page.tsx`, bară de căutare dedicată mobilă în `app/catalog/page.tsx` și Bottom Sheet-uri interactive pentru filtre în `FilterBar.tsx`.
+- **`M17.4` — Detaliu Obiect: Touch Swipe & Bară Sticky de Rezervare (`components/listings/ProductGallery.tsx`, `components/bookings/MobileStickyBookingBar.tsx`, `app/obiect/[id]/page.tsx`)** (`renta-frontend`):
+  - Implementat suport nativ pentru gesturi touch swipe (`onTouchStart` / `onTouchEnd`) în `ProductGallery.tsx`.
+  - Creată componenta `MobileStickyBookingBar.tsx` (`lg:hidden`, tarif/zi, informație garanție, CTA contextual cu `min-h-[44px]`, `.pb-safe`, smooth scroll către `#booking-widget`, **0 emoji-uri**) și montată în `app/obiect/[id]/page.tsx`.
+- **`M17.5` — Adaptare Mobilă Dashboard Rezervări, Profil & Formular Listare (`BookingsDashboardClient.tsx`, `BookingsCalendar.tsx`, `BookingCard.tsx`, `ProfileForm.tsx`, `ListingForm.tsx`)** (`renta-frontend`):
+  - Optimizate tab-urile pill, calendarul lunar interactiv, cardurile de rezervare și formularele de profil și listare pentru ecrane înguste (stack-uri responsive, zone tactile confortabile, fără overflow orizontal).
+- **`M17.6` — Adaptare Mobilă Panou Administrare (`components/admin/AdminDashboardClient.tsx`) & Audit Final QA (`renta-qa-tracker`)**:
+  - Optimizat panoul `/admin` pentru ecrane mobile (tab-uri și tabele/carduri responsive fără rupere de layout).
+  - **Verificare Tehnică & Smoke Test Live**:
+    - `npx.cmd tsc --noEmit`: **0 erori TypeScript** (`exit code 0`).
+    - `npm.cmd run test`: **36 / 36 teste Vitest PASS** (`booking-dates.test.ts` 12, `invoicing-and-security.test.ts` 7, `validations.test.ts` 17).
+    - Smoke Test HTTP `GET` pe `http://localhost:3000`: `/`, `/catalog`, `/rezervarile-mele`, `/profil`, `/admin`, `/login`, `/inregistrare` — **7 / 7 rute `200 OK`**.
+    - Audit UI & Securitate: confirmat **0 emoji-uri** în `MobileBottomNav.tsx` și `MobileStickyBookingBar.tsx`, nicio cheie secretă expusă în `NEXT_PUBLIC_*`.
+
+---
+
 ## [v1.5.3-modern-auth-and-footer-polish] — 2026-11-29
 ### Rafinat (Modernizare `/login`, `/inregistrare` & Curățare `Footer.tsx`)
 - **Modernizare Pagini Autentificare & Înregistrare (`app/(auth)/login/page.tsx`, `app/(auth)/inregistrare/page.tsx`)** (`renta-frontend`):

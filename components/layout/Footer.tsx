@@ -12,7 +12,7 @@ export function Footer() {
 
   return (
     <footer className="border-t border-slate-200 bg-white mt-16 print:hidden">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-24 md:pb-8 space-y-6">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           {/* Stânga: Brand & descriere naturală */}
           <div className="space-y-1.5 max-w-lg">

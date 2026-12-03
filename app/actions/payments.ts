@@ -693,8 +693,8 @@ export async function initiateBookingCheckoutAction(
   await dispatchNotification({
     userId: String(booking.owner_id),
     type: "payment_paid",
-    title: `Plată Escrow confirmată (${booking.booking_code})`,
-    body: `Chiriașul a achitat ${totalCharged.toFixed(2)} RON pentru „${listingTitle}” (payout net proprietar: ${ownerPayout.toFixed(2)} RON${
+    title: "Plată confirmată",
+    body: `Chiriașul a achitat ${totalCharged.toFixed(2)} RON pentru „${listingTitle}” (încasare netă proprietar: ${ownerPayout.toFixed(2)} RON${
       depositAmount > 0
         ? `, garanție blocată: ${depositAmount.toFixed(2)} RON`
         : ""
@@ -852,11 +852,11 @@ export async function releaseEscrowAndDepositAction(
   await dispatchNotification({
     userId: String(booking.renter_id),
     type: "payment_released",
-    title: `Escrow eliberat (${booking.booking_code})`,
+    title: "Plată eliberată",
     body:
       decision === "retain_deposit" && depositAmount > 0
-        ? `Fondurile Escrow pentru rezervarea ${booking.booking_code} au fost închise, iar garanția de ${depositAmount.toFixed(2)} RON a fost reținută de proprietar.`
-        : `Fondurile Escrow pentru rezervarea ${booking.booking_code} au fost eliberate${
+        ? `Fondurile din plata protejată pentru rezervarea ${booking.booking_code} au fost închise, iar garanția de ${depositAmount.toFixed(2)} RON a fost reținută de proprietar.`
+        : `Fondurile din plata protejată pentru rezervarea ${booking.booking_code} au fost eliberate${
             depositAmount > 0
               ? `, iar garanția ta de ${depositAmount.toFixed(2)} RON a fost returnată.`
               : "."

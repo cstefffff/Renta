@@ -1,10 +1,11 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import { SidebarRail } from "@/components/layout/SidebarRail";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { CookieConsentBanner } from "@/components/layout/CookieConsentBanner";
+import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
 
 /**
  * Configurarea fonturilor locale self-hosted prin `next/font/local`.
@@ -72,6 +73,17 @@ export const metadata: Metadata = {
 };
 
 /**
+ * Configurarea viewport-ului pentru dispozitive mobile (`viewportFit: "cover"`
+ * activează variabilele CSS `env(safe-area-inset-*)` pe iOS cu notch / Dynamic Island).
+ */
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#109E82",
+};
+
+/**
  * RootLayout este șablonul părinte care învelește toate paginile aplicației.
  * În noul design Storefront Dashboard, afișează `SidebarRail` în stânga și
  * coloana principală (`Header` + `main` + `Footer`) în dreapta.
@@ -95,6 +107,7 @@ export default function RootLayout({
             <Footer />
           </div>
         </div>
+        <MobileBottomNav />
         <CookieConsentBanner />
       </body>
     </html>

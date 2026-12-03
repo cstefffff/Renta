@@ -113,14 +113,17 @@ export async function Header() {
           )}
         </div>
 
-        {/* Dreapta Mobil: Meniu Hamburger */}
-        <MobileNav
-          userEmail={userEmail}
-          displayName={displayName}
-          accountType={accountType}
-          showStatusDb={showStatusDb}
-          isAdmin={isAdmin}
-        />
+        {/* Dreapta Mobil: Clopoțel Notificări (dacă e autentificat) + Meniu Hamburger */}
+        <div className="flex md:hidden items-center gap-2">
+          {userEmail && <NotificationBell />}
+          <MobileNav
+            userEmail={userEmail}
+            displayName={displayName}
+            accountType={accountType}
+            showStatusDb={showStatusDb}
+            isAdmin={isAdmin}
+          />
+        </div>
       </div>
     </header>
   );

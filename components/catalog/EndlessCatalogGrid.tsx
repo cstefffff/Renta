@@ -266,11 +266,11 @@ export function EndlessCatalogGrid({
 
   return (
     <div className="space-y-6">
-      {/* Grila principală de carduri */}
+      {/* Grila principală de carduri: 2 coloane compacte pe mobil (stil OLX / Vinted), 3 pe tabletă, 4 pe desktop */}
       <div
         className={
           gridClassName ||
-          "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5"
+          "grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-5"
         }
       >
         {items.map((item) => (

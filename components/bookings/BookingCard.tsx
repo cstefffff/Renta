@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
-  ArrowUpRight,
   Calendar,
   Camera,
   Check,
@@ -29,7 +28,6 @@ import { createReviewAction } from "@/app/actions/reviews";
 import {
   formatDateRangeRo,
   formatDaysRo,
-  formatIsoDatePrefixRoShort,
 } from "@/lib/utils/booking-dates";
 import type {
   BookingStatus,
@@ -68,7 +66,7 @@ function getStatusBadge(status: BookingStatus) {
       };
     case "confirmed":
       return {
-        label: "Confirmată",
+        label: "Activă",
         className: "bg-emerald-50 text-emerald-800 border-emerald-200",
         Icon: CheckCircle2,
       };
@@ -148,8 +146,6 @@ export function BookingCard({
 
   const payment = booking.payment ?? null;
   const badge = getStatusBadge(booking.status);
-  const bookingCode =
-    booking.booking_code || `#REZ-${booking.id.slice(0, 4).toUpperCase()}`;
   const thumbUrl =
     booking.listing?.primary_image_url ||
     booking.listing?.images?.[0]?.url ||
@@ -173,7 +169,24 @@ export function BookingCard({
     booking.end_date
   );
   const formattedDays = formatDaysRo(booking.total_days);
-  const createdDateLabel = formatIsoDatePrefixRoShort(booking.created_at);
+  const ownerNetRon =
+    payment?.owner_payout_ron ??
+    Math.max(
+      0,
+      Number(booking.total_price_ron) - Number(booking.platform_fee_ron)
+    );
+  const depositAmountRon = Number(payment?.deposit_amount_ron) || 0;
+
+  const hasSecondaryActions =
+    booking.status === "confirmed" || booking.status === "completed";
+  const hasPrimaryActions =
+    (role === "owner" &&
+      (booking.status === "pending" || booking.status === "confirmed")) ||
+    (role === "renter" && booking.status === "pending") ||
+    (role === "renter" &&
+      booking.status === "confirmed" &&
+      (!payment || payment.payment_status === "unpaid")) ||
+    (booking.status === "completed" && !reviewSuccess);
 
   async function handleCheckout() {
     setPaymentBusy(true);
@@ -291,118 +304,117 @@ export function BookingCard({
   const reviewErrorId = `review-error-${booking.id}`;
 
   return (
-    <article className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm hover:border-slate-300 transition-all space-y-4">
-      {/* Antet card: Cod discret + Insignă rol opțională + Badge status */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-xs text-ink-muted bg-slate-100 px-2.5 py-0.5 rounded-full">
-            {bookingCode}
-          </span>
-          {showRoleBadge && (
-            <span
-              className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
-                role === "owner"
-                  ? "bg-ochre-light text-ochre border-ochre/25"
-                  : "bg-sky-50 text-sky-700 border-sky-200"
-              }`}
-            >
-              {role === "owner" ? "Dat în chirie" : "Închiriat de tine"}
-            </span>
-          )}
-        </div>
-
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold border ${badge.className}`}
+    <article className="bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-4 shadow-xs hover:border-slate-300 transition-all space-y-3">
+      {/* Corp compact: Miniatură + Titlu clicabil & badge-uri pe un singur rând + Perioadă + Partener & Telefon */}
+      <div className="flex items-start gap-3">
+        <Link
+          href={`/obiect/${booking.listing_id}`}
+          className="w-14 h-14 rounded-xl overflow-hidden border border-slate-200/80 bg-slate-100 shrink-0 flex items-center justify-center hover:opacity-90 transition-opacity"
         >
-          <badge.Icon
-            className="w-3.5 h-3.5 shrink-0"
-            strokeWidth={1.8}
-            aria-hidden="true"
-          />
-          <span>{badge.label}</span>
-        </span>
-      </div>
+          {thumbUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={thumbUrl}
+              alt={booking.listing?.title || "Echipament închiriat"}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <Package
+              className="w-5 h-5 text-slate-400"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+          )}
+        </Link>
 
-      {/* Corpul cardului: Miniatură + Detalii obiect/partener (stânga) + Casetă financiară (dreapta) */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-        <div className="md:col-span-8 flex items-start gap-3.5 min-w-0">
-          {/* Miniatura foto a echipamentului */}
-          <Link
-            href={`/obiect/${booking.listing_id}`}
-            className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden border border-slate-200/80 bg-slate-100 shrink-0 flex items-center justify-center hover:opacity-90 transition-opacity"
-          >
-            {thumbUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={thumbUrl}
-                alt={booking.listing?.title || "Echipament închiriat"}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <Package
-                className="w-6 h-6 text-slate-400"
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
-            )}
-          </Link>
-
-          <div className="min-w-0 flex-1 space-y-2">
+        <div className="min-w-0 flex-1 space-y-1">
+          {/* Antet compact pe un singur rând: titlu clicabil + badge rol (opțional) + badge status */}
+          <div className="flex items-start justify-between gap-2">
             <Link
               href={`/obiect/${booking.listing_id}`}
-              className="font-display text-base sm:text-lg font-bold text-ink hover:text-ochre transition-colors block leading-snug"
+              className="font-display text-sm sm:text-base font-bold text-ink hover:text-ochre transition-colors leading-snug line-clamp-1"
             >
               {booking.listing?.title || "Echipament din catalogul RentA"}
             </Link>
 
-            {/* Perioadă și durată */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
-              <span className="inline-flex items-center gap-1.5 text-ink font-medium">
-                <Calendar
-                  className="w-3.5 h-3.5 text-ochre shrink-0"
+            <div className="flex items-center gap-1.5 shrink-0">
+              {showRoleBadge && (
+                <span
+                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                    role === "owner"
+                      ? "bg-ochre-light text-ochre border-ochre/25"
+                      : "bg-slate-100 text-slate-700 border-slate-200"
+                  }`}
+                >
+                  {role === "owner" ? "Dat în chirie" : "Închiriat"}
+                </span>
+              )}
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${badge.className}`}
+              >
+                <badge.Icon
+                  className="w-3 h-3 shrink-0"
                   strokeWidth={1.8}
                   aria-hidden="true"
                 />
-                <span>{formattedPeriod}</span>
-              </span>
-              <span className="text-slate-300" aria-hidden="true">
-                &bull;
-              </span>
-              <span className="font-medium text-ink-muted">
-                {formattedDays}
+                <span>{badge.label}</span>
               </span>
             </div>
+          </div>
 
-            {/* Partener (link clickable către /profil/[id]) și telefon */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
-              <span className="inline-flex items-center gap-1.5">
-                <User
-                  className="w-3.5 h-3.5 text-ink-muted shrink-0"
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
-                <span>{role === "owner" ? "Chiriaș:" : "Proprietar:"}</span>
-                <Link
-                  href={`/profil/${partnerId}`}
-                  className="font-semibold text-ink hover:text-ochre hover:underline transition-colors"
-                >
-                  {partnerName}
-                </Link>
-              </span>
+          {/* Perioadă pe un rând */}
+          <div className="flex items-center gap-1.5 text-xs text-ink-muted">
+            <Calendar
+              className="w-3.5 h-3.5 text-ochre shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <span className="font-medium text-ink">{formattedPeriod}</span>
+            <span className="text-slate-300" aria-hidden="true">
+              &middot;
+            </span>
+            <span>{formattedDays}</span>
+          </div>
 
-              {partnerPhone ? (
+          {/* Partener și telefon clicabil pe un singur rând */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted">
+            <span className="inline-flex items-center gap-1 min-w-0">
+              <User
+                className="w-3.5 h-3.5 text-ink-muted shrink-0"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+              <span>{role === "owner" ? "Chiriaș:" : "Proprietar:"}</span>
+              <Link
+                href={`/profil/${partnerId}`}
+                className="font-semibold text-ink hover:text-ochre hover:underline transition-colors truncate"
+              >
+                {partnerName}
+              </Link>
+            </span>
+
+            {partnerPhone ? (
+              <>
+                <span className="text-slate-300" aria-hidden="true">
+                  &middot;
+                </span>
                 <a
                   href={`tel:${partnerPhone}`}
-                  className="inline-flex items-center gap-1 text-ochre font-semibold hover:underline"
+                  className="inline-flex items-center gap-1 text-ochre font-semibold hover:underline shrink-0"
                 >
                   <Phone
-                    className="w-3.5 h-3.5 shrink-0"
+                    className="w-3 h-3 shrink-0"
                     strokeWidth={1.8}
                     aria-hidden="true"
                   />
                   <span>{partnerPhone}</span>
                 </a>
-              ) : booking.status === "pending" ? (
+              </>
+            ) : booking.status === "pending" ? (
+              <>
+                <span className="text-slate-300" aria-hidden="true">
+                  &middot;
+                </span>
                 <span className="inline-flex items-center gap-1 text-[11px] text-ink-muted">
                   <Phone
                     className="w-3 h-3 shrink-0 text-slate-400"
@@ -411,123 +423,108 @@ export function BookingCard({
                   />
                   <span>Telefon vizibil după confirmare</span>
                 </span>
-              ) : null}
-            </div>
-
-            {/* Notă atașată de chiriaș */}
-            {booking.notes && (
-              <div className="rounded-xl bg-slate-50/90 border border-slate-200/80 px-3 py-2 text-xs text-ink-muted leading-relaxed">
-                <span className="font-semibold text-ink">Mesaj cerere: </span>
-                <span>&ldquo;{booking.notes}&rdquo;</span>
-              </div>
-            )}
+              </>
+            ) : null}
           </div>
-        </div>
-
-        {/* Casetă financiară curată */}
-        <div className="md:col-span-4 rounded-xl bg-slate-50/90 border border-slate-200/80 p-3.5 space-y-1.5 text-xs">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-ink-muted">Total închiriere</span>
-            <span className="font-display text-base font-extrabold text-ink">
-              {formatRon(booking.total_price_ron)} RON
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
-            <span>Comision platformă (10%)</span>
-            <span className="font-medium text-ink">
-              {Number(booking.platform_fee_ron).toFixed(1)} RON
-            </span>
-          </div>
-          {createdDateLabel && (
-            <div className="pt-1.5 border-t border-slate-200/80 text-[11px] text-ink-muted">
-              Trimisă pe {createdDateLabel}
-            </div>
-          )}
         </div>
       </div>
 
-      {/* Banner status plată protejată și garanție returnabilă */}
-      {(booking.status === "confirmed" || booking.status === "completed") && (
-        <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-          {!payment || payment.payment_status === "unpaid" ? (
-            <span className="inline-flex items-center gap-1.5 font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full">
-              <CreditCard
-                className="w-3.5 h-3.5 shrink-0"
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
-              <span>Așteaptă plata chiriei și a garanției</span>
+      {/* Notă atașată de chiriaș */}
+      {booking.notes && (
+        <div className="rounded-xl bg-slate-50/90 border border-slate-100 px-3 py-1.5 text-xs text-ink-muted leading-relaxed">
+          <span className="font-semibold text-ink">Mesaj: </span>
+          <span>&ldquo;{booking.notes}&rdquo;</span>
+        </div>
+      )}
+
+      {/* Bandă unificată: Preț total + detaliu inline (stânga) și status plată (dreapta) */}
+      <div className="px-3 py-2 rounded-xl bg-slate-50/90 border border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+          <span className="font-display text-sm font-extrabold text-ink">
+            {formatRon(booking.total_price_ron)} RON
+          </span>
+          {role === "owner" && (
+            <span className="text-[11px] text-ink-muted">
+              &middot; net {formatRon(ownerNetRon)} RON
             </span>
-          ) : payment.payment_status === "paid" ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
-                <ShieldCheck
-                  className="w-3.5 h-3.5 shrink-0"
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
-                <span>
-                  Plată protejată ({formatRon(payment.total_charged_ron)} RON)
-                </span>
-              </span>
-              {Number(payment.deposit_amount_ron) > 0 && (
-                <span className="inline-flex items-center px-2.5 py-1 rounded-full font-medium bg-white border border-emerald-200 text-emerald-700">
-                  Garanție returnabilă protejată:{" "}
-                  {formatRon(payment.deposit_amount_ron)} RON
-                </span>
-              )}
-            </div>
-          ) : payment.payment_status === "released" ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
-                <Check
-                  className="w-3.5 h-3.5 shrink-0"
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
-                <span>
-                  Plată decontată ({formatRon(payment.owner_payout_ron)} RON)
-                </span>
-              </span>
-              {payment.deposit_status === "released" && (
-                <span className="inline-flex items-center px-2.5 py-1 rounded-full font-medium bg-white border border-emerald-200 text-emerald-700">
-                  Garanție returnată chiriașului
-                </span>
-              )}
-              {payment.deposit_status === "captured" && (
-                <span className="inline-flex items-center px-2.5 py-1 rounded-full font-medium bg-rose-50 border border-rose-200 text-rose-700">
-                  Garanție reținută
-                </span>
-              )}
-            </div>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 bg-white border border-slate-200 px-3 py-1 rounded-full">
-              {getFallbackPaymentStatusLabel(payment.payment_status)}
+          )}
+          {depositAmountRon > 0 && (
+            <span className="text-[11px] text-ink-muted">
+              &middot; garanție {formatRon(depositAmountRon)} RON
             </span>
           )}
         </div>
-      )}
+
+        {(booking.status === "confirmed" || booking.status === "completed") && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {!payment || payment.payment_status === "unpaid" ? (
+              <span className="inline-flex items-center gap-1 font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full text-[11px]">
+                <CreditCard
+                  className="w-3 h-3 shrink-0"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <span>De achitat</span>
+              </span>
+            ) : payment.payment_status === "paid" ? (
+              <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full text-[11px]">
+                <ShieldCheck
+                  className="w-3 h-3 shrink-0"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <span>Plată protejată</span>
+              </span>
+            ) : payment.payment_status === "released" ? (
+              <>
+                <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full text-[11px]">
+                  <Check
+                    className="w-3 h-3 shrink-0"
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                  <span>Plată decontată</span>
+                </span>
+                {payment.deposit_status === "released" && (
+                  <span className="text-[11px] text-emerald-700 font-medium">
+                    &middot; garanție returnată
+                  </span>
+                )}
+                {payment.deposit_status === "captured" && (
+                  <span className="text-[11px] text-rose-700 font-medium">
+                    &middot; garanție reținută
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="inline-flex items-center font-semibold text-slate-700 bg-white border border-slate-200 px-2.5 py-0.5 rounded-full text-[11px]">
+                {getFallbackPaymentStatusLabel(payment.payment_status)}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Panou Decontare și eliberare garanție pentru proprietar după finalizare */}
       {role === "owner" &&
         booking.status === "completed" &&
         payment?.payment_status === "paid" && (
-          <div className="rounded-xl border border-ochre/25 bg-ochre-light/50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="rounded-xl border border-ochre/25 bg-ochre-light/50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="space-y-0.5">
               <h3 className="text-xs font-bold text-ink">
                 Decontare și eliberare garanție
               </h3>
-              <p className="text-xs text-ink-muted leading-relaxed">
-                Confirmă returnarea echipamentului în stare bună pentru a
-                elibera garanția chiriașului și a încasa suma cuvenită.
+              <p className="text-[11px] text-ink-muted leading-snug">
+                Confirmă returnarea în stare bună pentru a elibera garanția și a
+                încasa suma cuvenită.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 shrink-0 w-full sm:w-auto">
               <button
                 type="button"
                 disabled={paymentBusy}
                 onClick={() => handleDepositSettlement("release_all")}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
+                className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-xs transition-colors disabled:opacity-50"
               >
                 {paymentBusy ? (
                   "Se procesează..."
@@ -539,20 +536,20 @@ export function BookingCard({
                       aria-hidden="true"
                     />
                     <span>
-                      Eliberează garanția și încasează (
+                      Eliberează și încasează (
                       {formatRon(payment.owner_payout_ron)} RON)
                     </span>
                   </>
                 )}
               </button>
-              {Number(payment.deposit_amount_ron) > 0 && (
+              {depositAmountRon > 0 && (
                 <button
                   type="button"
                   disabled={paymentBusy}
                   onClick={() => handleDepositSettlement("retain_deposit")}
-                  className="px-3.5 py-2 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 font-semibold text-xs transition-colors disabled:opacity-50"
+                  className="w-full sm:w-auto justify-center inline-flex items-center px-3 py-2 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 font-semibold text-xs transition-colors disabled:opacity-50"
                 >
-                  Reține garanția ({formatRon(payment.deposit_amount_ron)} RON)
+                  Reține garanția ({formatRon(depositAmountRon)} RON)
                 </button>
               )}
             </div>
@@ -563,10 +560,10 @@ export function BookingCard({
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 flex items-center gap-2"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800 flex items-center gap-2"
         >
           <AlertTriangle
-            className="w-4 h-4 shrink-0 text-rose-600"
+            className="w-3.5 h-3.5 shrink-0 text-rose-600"
             strokeWidth={1.8}
             aria-hidden="true"
           />
@@ -577,10 +574,10 @@ export function BookingCard({
       {paymentError && (
         <div
           role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 flex items-center gap-2"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800 flex items-center gap-2"
         >
           <AlertTriangle
-            className="w-4 h-4 shrink-0 text-rose-600"
+            className="w-3.5 h-3.5 shrink-0 text-rose-600"
             strokeWidth={1.8}
             aria-hidden="true"
           />
@@ -591,10 +588,10 @@ export function BookingCard({
       {paymentSuccess && (
         <div
           role="status"
-          className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800 flex items-center gap-2"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 flex items-center gap-2"
         >
           <CheckCircle2
-            className="w-4 h-4 shrink-0 text-emerald-600"
+            className="w-3.5 h-3.5 shrink-0 text-emerald-600"
             strokeWidth={1.8}
             aria-hidden="true"
           />
@@ -605,10 +602,10 @@ export function BookingCard({
       {reviewSuccess && (
         <div
           role="status"
-          className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800 flex items-center gap-2"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 flex items-center gap-2"
         >
           <CheckCircle2
-            className="w-4 h-4 shrink-0 text-emerald-600"
+            className="w-3.5 h-3.5 shrink-0 text-emerald-600"
             strokeWidth={1.8}
             aria-hidden="true"
           />
@@ -616,27 +613,14 @@ export function BookingCard({
         </div>
       )}
 
-      {/* Bară de acțiuni și link-uri rapide */}
-      <div className="pt-3.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href={`/obiect/${booking.listing_id}`}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-ink text-xs font-semibold transition-colors"
-          >
-            <span>Vezi anunțul</span>
-            <ArrowUpRight
-              className="w-3.5 h-3.5 text-ink-muted shrink-0"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          </Link>
-
-          {(booking.status === "confirmed" ||
-            booking.status === "completed") && (
-            <>
+      {/* Bară compactă de acțiuni (randată doar dacă există acțiuni disponibile) */}
+      {(hasSecondaryActions || hasPrimaryActions) && (
+        <div className="pt-2.5 border-t border-slate-100 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2">
+          {hasSecondaryActions ? (
+            <div className="flex flex-wrap items-center gap-1.5">
               <Link
                 href={`/rezervarile-mele/${booking.id}/proces-verbal`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-ochre-light hover:border-ochre/30 text-ink text-xs font-semibold transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-ink text-xs font-semibold transition-colors"
               >
                 <Camera
                   className="w-3.5 h-3.5 shrink-0 text-ochre"
@@ -647,148 +631,152 @@ export function BookingCard({
               </Link>
               <Link
                 href={`/rezervarile-mele/${booking.id}/disputa`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-100/80 text-amber-900 text-xs font-semibold transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-amber-50 hover:border-amber-200 text-ink-muted hover:text-amber-900 text-xs font-semibold transition-colors"
               >
                 <AlertTriangle
-                  className="w-3.5 h-3.5 shrink-0 text-amber-700"
+                  className="w-3.5 h-3.5 shrink-0 text-amber-600"
                   strokeWidth={1.8}
                   aria-hidden="true"
                 />
                 <span>Raportează o problemă</span>
               </Link>
-            </>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Acțiuni disponibile pentru PROPRIETAR */}
-          {role === "owner" && booking.status === "pending" && (
-            <>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => handleTransition("confirmed")}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
-              >
-                {busy ? (
-                  "Se procesează..."
-                ) : (
-                  <>
-                    <Check
-                      className="w-3.5 h-3.5 shrink-0"
-                      strokeWidth={1.8}
-                      aria-hidden="true"
-                    />
-                    <span>Acceptă rezervarea</span>
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => handleTransition("rejected")}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold transition-colors disabled:opacity-50"
-              >
-                <X
-                  className="w-3.5 h-3.5 shrink-0"
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
-                <span>Refuză</span>
-              </button>
-            </>
+            </div>
+          ) : (
+            <div className="hidden sm:block" />
           )}
 
-          {role === "owner" && booking.status === "confirmed" && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleTransition("completed")}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
-            >
-              <CheckCircle2
-                className="w-3.5 h-3.5 shrink-0"
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
-              <span>
-                {busy ? "Se finalizează..." : "Finalizează închirierea"}
-              </span>
-            </button>
-          )}
-
-          {/* Acțiuni disponibile pentru CHIRIAȘ */}
-          {role === "renter" && booking.status === "pending" && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleTransition("cancelled")}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-ink text-xs font-semibold transition-colors disabled:opacity-50"
-            >
-              <X
-                className="w-3.5 h-3.5 shrink-0 text-ink-muted"
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
-              <span>{busy ? "Se anulează..." : "Anulează cererea"}</span>
-            </button>
-          )}
-
-          {role === "renter" &&
-            booking.status === "confirmed" &&
-            (!payment || payment.payment_status === "unpaid") && (
-              <button
-                type="button"
-                disabled={paymentBusy}
-                onClick={handleCheckout}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
-              >
-                {paymentBusy ? (
-                  "Se inițiază plata..."
-                ) : (
-                  <>
-                    <CreditCard
-                      className="w-3.5 h-3.5 shrink-0"
-                      strokeWidth={1.8}
-                      aria-hidden="true"
-                    />
-                    <span>Plătește și protejează garanția</span>
-                  </>
-                )}
-              </button>
-            )}
-
-          {/* Buton recenzie pentru rezervările finalizate */}
-          {booking.status === "completed" && !reviewSuccess && (
-            <button
-              type="button"
-              aria-expanded={showReviewForm}
-              onClick={() => setShowReviewForm((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-sm transition-colors"
-            >
-              {showReviewForm ? (
+          {hasPrimaryActions && (
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
+              {/* Acțiuni disponibile pentru PROPRIETAR */}
+              {role === "owner" && booking.status === "pending" && (
                 <>
-                  <X
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleTransition("confirmed")}
+                    className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-xs transition-colors disabled:opacity-50"
+                  >
+                    {busy ? (
+                      "Se procesează..."
+                    ) : (
+                      <>
+                        <Check
+                          className="w-3.5 h-3.5 shrink-0"
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                        <span>Acceptă rezervarea</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleTransition("rejected")}
+                    className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold transition-colors disabled:opacity-50"
+                  >
+                    <X
+                      className="w-3.5 h-3.5 shrink-0"
+                      strokeWidth={1.8}
+                      aria-hidden="true"
+                    />
+                    <span>Refuză</span>
+                  </button>
+                </>
+              )}
+
+              {role === "owner" && booking.status === "confirmed" && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleTransition("completed")}
+                  className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-xs transition-colors disabled:opacity-50"
+                >
+                  <CheckCircle2
                     className="w-3.5 h-3.5 shrink-0"
                     strokeWidth={1.8}
                     aria-hidden="true"
                   />
-                  <span>Închide formularul</span>
-                </>
-              ) : (
-                <>
-                  <Star
-                    className="w-3.5 h-3.5 fill-amber-300 text-amber-300 shrink-0"
+                  <span>
+                    {busy ? "Se finalizează..." : "Finalizează închirierea"}
+                  </span>
+                </button>
+              )}
+
+              {/* Acțiuni disponibile pentru CHIRIAȘ */}
+              {role === "renter" && booking.status === "pending" && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleTransition("cancelled")}
+                  className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-ink text-xs font-semibold transition-colors disabled:opacity-50"
+                >
+                  <X
+                    className="w-3.5 h-3.5 shrink-0 text-ink-muted"
                     strokeWidth={1.8}
                     aria-hidden="true"
                   />
-                  <span>Lasă o recenzie</span>
-                </>
+                  <span>{busy ? "Se anulează..." : "Anulează cererea"}</span>
+                </button>
               )}
-            </button>
+
+              {role === "renter" &&
+                booking.status === "confirmed" &&
+                (!payment || payment.payment_status === "unpaid") && (
+                  <button
+                    type="button"
+                    disabled={paymentBusy}
+                    onClick={handleCheckout}
+                    className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-xs transition-colors disabled:opacity-50"
+                  >
+                    {paymentBusy ? (
+                      "Se inițiază plata..."
+                    ) : (
+                      <>
+                        <CreditCard
+                          className="w-3.5 h-3.5 shrink-0"
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                        <span>Plătește și protejează garanția</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+              {/* Buton recenzie pentru rezervările finalizate */}
+              {booking.status === "completed" && !reviewSuccess && (
+                <button
+                  type="button"
+                  aria-expanded={showReviewForm}
+                  onClick={() => setShowReviewForm((prev) => !prev)}
+                  className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-xs transition-colors"
+                >
+                  {showReviewForm ? (
+                    <>
+                      <X
+                        className="w-3.5 h-3.5 shrink-0"
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                      />
+                      <span>Închide formularul</span>
+                    </>
+                  ) : (
+                    <>
+                      <Star
+                        className="w-3.5 h-3.5 fill-amber-300 text-amber-300 shrink-0"
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                      />
+                      <span>Lasă o recenzie</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           )}
         </div>
-      </div>
+      )}
 
       {/* Formular modern expandabil de recenzie (1–5 stele) */}
       {booking.status === "completed" && showReviewForm && (
@@ -878,22 +866,22 @@ export function BookingCard({
               minLength={3}
               aria-describedby={reviewError ? reviewErrorId : undefined}
               placeholder="Cum a decurs predarea, comunicarea și în ce stare a fost echipamentul?"
-              className="catalog-input text-xs"
+              className="catalog-input"
             />
           </div>
 
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex flex-col-reverse sm:flex-row sm:flex-wrap justify-end gap-2">
             <button
               type="button"
               onClick={() => setShowReviewForm(false)}
-              className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-ink text-xs font-semibold transition-colors"
+              className="w-full sm:w-auto justify-center min-h-[44px] sm:min-h-0 inline-flex items-center px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-ink text-xs font-semibold transition-colors"
             >
               Renunță
             </button>
             <button
               type="submit"
               disabled={reviewBusy}
-              className="px-4 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
+              className="w-full sm:w-auto justify-center min-h-[44px] sm:min-h-0 inline-flex items-center px-4 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
             >
               {reviewBusy ? "Se publică..." : "Publică recenzia"}
             </button>

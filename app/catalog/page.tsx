@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Search } from "lucide-react";
 import { getPaginatedPublicListingsAction } from "@/app/actions/listings";
 import { getActiveTaxonomy } from "@/lib/taxonomy/server";
 import { FilterBar, type FilterBarValues } from "@/components/catalog/FilterBar";
@@ -141,6 +142,56 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
         </p>
       </header>
 
+      {/* Bară compactă de căutare rapidă vizibilă exclusiv pe mobil (`md:hidden`).
+          Analogie C/Java: `<input type="hidden" />` păstrează ceilalți parametri HTTP GET
+          (segment, categorie, oraș, preț, sortare) ca să nu se piardă filtrele active la submit. */}
+      <form
+        action="/catalog"
+        method="GET"
+        className="md:hidden flex items-center gap-2"
+      >
+        {segment !== "all" && (
+          <input type="hidden" name="segment" value={segment} />
+        )}
+        {category && <input type="hidden" name="category" value={category} />}
+        {city && <input type="hidden" name="city" value={city} />}
+        {rawMinPrice && (
+          <input type="hidden" name="minPrice" value={rawMinPrice} />
+        )}
+        {rawMaxPrice && (
+          <input type="hidden" name="maxPrice" value={rawMaxPrice} />
+        )}
+        {sort !== "newest" && <input type="hidden" name="sort" value={sort} />}
+
+        <div className="relative flex-1 min-w-0">
+          <Search
+            className="w-4 h-4 text-ink-muted pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            name="q"
+            defaultValue={q}
+            aria-label="Caută echipamente, unelte"
+            placeholder="Caută echipamente, unelte..."
+            className="w-full bg-white border border-slate-200/90 rounded-xl pl-10 pr-3.5 py-2.5 text-base text-ink placeholder:text-ink-muted focus:outline-none focus:border-ochre focus:ring-2 focus:ring-ochre/15 transition-all shadow-2xs"
+          />
+        </div>
+        <button
+          type="submit"
+          aria-label="Caută în catalog"
+          className="shrink-0 bg-ochre hover:bg-ochre-hover text-white font-semibold text-sm px-4 py-2.5 rounded-xl shadow-sm transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer"
+        >
+          <Search
+            className="w-4 h-4 shrink-0"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+          <span>Caută</span>
+        </button>
+      </form>
+
       {/* Bara Orizontală de Filtre cu Dropdown-uri Pill */}
       <FilterBar
         values={filterBarValues}
@@ -191,7 +242,6 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
             maxPrice,
             sort,
           }}
-          gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5"
         />
       )}
     </div>

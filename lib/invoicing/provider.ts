@@ -1,21 +1,21 @@
 /**
- * ============================================================================
- * RentA (Faza 14 / M14.2) — Provider de Facturare SRL & Generator RO e-Factura
- * (`lib/invoicing/provider.ts`)
- * ============================================================================
- *
- * Explicație pentru dezvoltatori C / Java:
- * - Acest modul joacă rolul unui `InvoiceProvider` / `EFacturaXmlSerializer`
- *   pur (fără stare globală și fără side-effects pe baza de date).
- * - Citește configurația fiscală a firmei (SRL-ul operator al platformei RentA)
- *   din variabilele de mediu (`.env.local`), cu fallback-uri sigure pentru
- *   mediul de dezvoltare/staging.
- * - Calculează defalcarea TVA (bază impozabilă + TVA = total brut) folosind
- *   rotunjire deterministă la 2 zecimale (echivalentul `BigDecimal.setScale(2, HALF_UP)`
- *   din Java, dar pe valori mici în RON).
- * - Generează un preview XML UBL 2.1 compatibil cu standardul ANAF RO e-Factura
- *   (CIUS-RO 1.0.1), cu escape strict al caracterelor speciale XML.
- */
+* ============================================================================
+* RentA (Faza 14 / M14.2) — Provider de Facturare SRL & Generator RO e-Factura
+* (`lib/invoicing/provider.ts`)
+* ============================================================================
+*
+* Explicație pentru dezvoltatori C / Java:
+* - Acest modul joacă rolul unui `InvoiceProvider` / `EFacturaXmlSerializer`
+*   pur (fără stare globală și fără side-effects pe baza de date).
+* - Citește configurația fiscală a firmei (SRL-ul operator al platformei RentA)
+*   din variabilele de mediu (`.env.local`), cu fallback-uri sigure pentru
+*   mediul de dezvoltare/staging.
+* - Calculează defalcarea TVA (bază impozabilă + TVA = total brut) folosind
+*   rotunjire deterministă la 2 zecimale (echivalentul `BigDecimal.setScale(2, HALF_UP)`
+*   din Java, dar pe valori mici în RON).
+* - Generează un preview XML UBL 2.1 compatibil cu standardul ANAF RO e-Factura
+*   (CIUS-RO 1.0.1), cu escape strict al caracterelor speciale XML.
+*/
 
 import type { InvoiceProvider, InvoiceRecord } from "@/lib/types/database";
 

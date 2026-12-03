@@ -260,7 +260,7 @@ export async function createBookingAction(
   await dispatchNotification({
     userId: String(listing.owner_id),
     type: "booking_created",
-    title: `Cerere nouă de rezervare (${booking.booking_code})`,
+    title: "Cerere nouă de rezervare",
     body: `Ai primit o cerere nouă pentru „${listing.title}” în perioada ${startDate} — ${endDate} (${totalDays} ${
       totalDays === 1 ? "zi" : "zile"
     }, ${totalPriceRon} RON).`,
@@ -272,7 +272,9 @@ export async function createBookingAction(
   revalidatePath("/rezervarile-mele");
 
   return successResponse(
-    `Cererea de rezervare ${booking.booking_code} (${totalDays} zile — ${totalPriceRon} RON) a fost trimisă proprietarului!`,
+    `Cererea de rezervare pentru „${listing.title}” (${
+      totalDays === 1 ? "1 zi" : `${totalDays} zile`
+    } — ${totalPriceRon} RON) a fost trimisă proprietarului!`,
     booking
   );
 }
@@ -423,26 +425,26 @@ export async function updateBookingStatusAction(
     confirmed: {
       userId: String(booking.renter_id),
       type: "booking_confirmed",
-      title: `Rezervare confirmată (${booking.booking_code})`,
-      body: `Proprietarul a confirmat rezervarea ${booking.booking_code}. Poți continua cu plata securizată Escrow și poți vedea datele de contact.`,
+      title: "Rezervare confirmată",
+      body: "Proprietarul a confirmat rezervarea ta. Poți continua cu plata protejată și poți vedea datele de contact.",
     },
     rejected: {
       userId: String(booking.renter_id),
       type: "booking_rejected",
-      title: `Cerere de rezervare respinsă (${booking.booking_code})`,
-      body: `Cererea ta de rezervare ${booking.booking_code} a fost respinsă de proprietar. Poți alege alte date sau un obiect similar din catalog.`,
+      title: "Rezervare respinsă",
+      body: "Cererea ta de rezervare a fost respinsă de proprietar. Poți alege alte date sau un obiect similar din catalog.",
     },
     completed: {
       userId: String(booking.renter_id),
       type: "booking_completed",
-      title: `Închiriere finalizată (${booking.booking_code})`,
-      body: `Închirierea ${booking.booking_code} a fost marcată ca finalizată. Acum poți lăsa o recenzie și poți urmări eliberarea garanției.`,
+      title: "Închiriere finalizată",
+      body: "Închirierea a fost marcată ca finalizată. Acum poți lăsa o recenzie și poți urmări eliberarea garanției.",
     },
     cancelled: {
       userId: isOwner ? String(booking.renter_id) : String(booking.owner_id),
       type: "booking_cancelled",
-      title: `Rezervare anulată (${booking.booking_code})`,
-      body: `Rezervarea ${booking.booking_code} a fost anulată de ${
+      title: "Rezervare anulată",
+      body: `Rezervarea a fost anulată de ${
         isOwner ? "proprietar" : "chiriaș"
       }.`,
     },
@@ -465,10 +467,12 @@ export async function updateBookingStatusAction(
     "confirmed" | "rejected" | "completed" | "cancelled",
     string
   > = {
-    confirmed: `Rezervarea ${booking.booking_code} a fost CONFIRMATĂ. Numărul de telefon de contact este acum vizibil pentru ambele părți.`,
-    rejected: `Cererea de rezervare ${booking.booking_code} a fost RESPINSĂ.`,
-    completed: `Închirierea ${booking.booking_code} a fost marcată ca FINALIZATĂ. Acum se pot acorda recenzii!`,
-    cancelled: `Rezervarea ${booking.booking_code} a fost ANULATĂ.`,
+    confirmed:
+      "Rezervarea a fost CONFIRMATĂ. Numărul de telefon de contact este acum vizibil pentru ambele părți.",
+    rejected: "Cererea de rezervare a fost RESPINSĂ.",
+    completed:
+      "Închirierea a fost marcată ca FINALIZATĂ. Acum se pot acorda recenzii!",
+    cancelled: "Rezervarea a fost ANULATĂ.",
   };
 
   return successResponse(statusMessages[nextStatus]);

@@ -156,7 +156,7 @@ export async function createReviewAction(
   await dispatchNotification({
     userId: String(targetUserId),
     type: "review_received",
-    title: `Recenzie nouă (${rating}/5 stele) — ${booking.booking_code}`,
+    title: `Recenzie nouă (${rating}/5 stele)`,
     body: `Ai primit o recenzie de ${rating}/5 stele pentru rezervarea ${booking.booking_code}.`,
     actionUrl: `/obiect/${booking.listing_id}`,
     bookingId: String(booking.id),

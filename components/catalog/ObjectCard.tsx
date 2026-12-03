@@ -67,12 +67,12 @@ export function ObjectCard({ listing }: { listing: ListingWithDetails }) {
     listing.rating_avg !== null;
 
   return (
-    <article className="bg-white border border-slate-200/90 rounded-2xl p-3.5 flex flex-col justify-between shadow-sm hover:shadow-md hover:border-slate-300 transition-all duration-200 group">
+    <article className="bg-white border border-slate-200/90 rounded-xl sm:rounded-2xl p-2.5 sm:p-3.5 flex flex-col justify-between shadow-sm hover:shadow-md hover:border-slate-300 transition-all duration-200 group">
       <div>
         {/* 1. Zona de Imagine (Sus) cu raport de aspect 4:3 */}
         <Link
           href={`/obiect/${listing.id}`}
-          className="block relative aspect-[4/3] w-full rounded-xl bg-slate-100 overflow-hidden mb-3.5"
+          className="block relative aspect-[4/3] w-full rounded-lg sm:rounded-xl bg-slate-100 overflow-hidden mb-2.5 sm:mb-3.5"
         >
           {coverImage ? (
             isOptimizableHost(coverImage) ? (
@@ -81,7 +81,7 @@ export function ObjectCard({ listing }: { listing: ListingWithDetails }) {
                 alt={listing.title}
                 fill
                 unoptimized={coverImage.includes("unsplash.com")}
-                sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 33vw"
+                sizes="(max-width: 768px) 50vw, (max-width: 1280px) 33vw, 25vw"
                 className="object-cover group-hover:scale-105 transition-transform duration-300"
               />
             ) : (
@@ -108,10 +108,10 @@ export function ObjectCard({ listing }: { listing: ListingWithDetails }) {
             </div>
           )}
 
-          {/* Colțul stânga-sus: Badge discret DOAR pentru firme (pentru P2P lăsăm fotografia curată) */}
+          {/* Colțul stânga-sus: Badge discret DOAR pentru firme (compact pe mobil în grila de 2 coloane) */}
           {isCompany && (
             <span
-              className={`absolute top-2.5 left-2.5 backdrop-blur-sm text-[11px] font-semibold px-2.5 py-1 rounded-full shadow-sm inline-flex items-center gap-1 ${
+              className={`absolute top-1.5 left-1.5 sm:top-2.5 sm:left-2.5 backdrop-blur-sm text-[10px] sm:text-[11px] font-semibold px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full shadow-sm inline-flex items-center gap-1 ${
                 listing.owner?.kyb_verified
                   ? "bg-white/95 text-ochre ring-1 ring-ochre/20"
                   : "bg-white/95 text-ink"
@@ -129,7 +129,7 @@ export function ObjectCard({ listing }: { listing: ListingWithDetails }) {
               </span>
               {listing.owner?.kyb_verified && (
                 <BadgeCheck
-                  className="w-3.5 h-3.5 shrink-0"
+                  className="w-3 sm:w-3.5 h-3 sm:h-3.5 shrink-0"
                   strokeWidth={1.8}
                   aria-hidden="true"
                 />
@@ -139,7 +139,7 @@ export function ObjectCard({ listing }: { listing: ListingWithDetails }) {
 
           {/* Colțul dreapta-jos: Indicator număr fotografii dacă anunțul are galerie (> 1 poză) */}
           {sortedImages.length > 1 && (
-            <span className="absolute bottom-2.5 right-2.5 bg-slate-900/75 backdrop-blur-sm text-white text-[10px] font-medium px-2 py-0.5 rounded-md inline-flex items-center gap-1">
+            <span className="absolute bottom-1.5 right-1.5 sm:bottom-2.5 sm:right-2.5 bg-slate-900/75 backdrop-blur-sm text-white text-[10px] font-medium px-1.5 sm:px-2 py-0.5 rounded-md inline-flex items-center gap-1">
               <Camera
                 className="w-3 h-3 shrink-0"
                 strokeWidth={1.8}
@@ -151,10 +151,10 @@ export function ObjectCard({ listing }: { listing: ListingWithDetails }) {
         </Link>
 
         {/* 2. Titlu + Inimioară Favorite */}
-        <div className="flex items-start justify-between gap-2 mb-1.5">
+        <div className="flex items-start justify-between gap-1 sm:gap-2 mb-1 sm:mb-1.5">
           <Link href={`/obiect/${listing.id}`} className="min-w-0 flex-1">
             <h3
-              className="font-display text-base font-bold text-ink group-hover:text-ochre transition-colors line-clamp-1"
+              className="font-display text-sm sm:text-base font-bold text-ink group-hover:text-ochre transition-colors leading-snug line-clamp-2 sm:line-clamp-1"
               title={listing.title}
             >
               {listing.title}
@@ -198,14 +198,14 @@ export function ObjectCard({ listing }: { listing: ListingWithDetails }) {
         </div>
 
         {/* 4. Rândul de Locație + Proprietar */}
-        <div className="text-xs text-ink-muted flex items-center gap-1.5 mt-1 mb-3">
+        <div className="text-[11px] sm:text-xs text-ink-muted flex items-center gap-1 sm:gap-1.5 mt-1 mb-2 sm:mb-3 min-w-0">
           <MapPin
             className="w-3.5 h-3.5 text-ochre shrink-0"
             strokeWidth={1.8}
             aria-hidden="true"
           />
-          <span className="font-medium text-ink">{listing.city}</span>
-          <span className="text-slate-300">&bull;</span>
+          <span className="font-medium text-ink shrink-0">{listing.city}</span>
+          <span className="text-slate-300 shrink-0">&bull;</span>
           <span className="truncate" title={ownerName}>
             {ownerName}
           </span>
@@ -213,16 +213,14 @@ export function ObjectCard({ listing }: { listing: ListingWithDetails }) {
 
         {/* 5. Rândul de Preț */}
         <div className="pt-1 border-t border-slate-100">
-          <div className="text-lg font-extrabold text-ink leading-tight">
+          <div className="text-base sm:text-xl font-extrabold text-ink leading-tight">
             {Number(listing.price_per_day).toFixed(0)} RON
-            <span className="text-xs font-normal text-ink-muted"> / zi</span>
+            <span className="text-[11px] sm:text-xs font-normal text-ink-muted">
+              {" "}
+              / zi
+            </span>
           </div>
-          <div className="text-[11px] text-ink-muted mt-0.5 flex flex-wrap items-center gap-2">
-            {listing.price_per_hour ? (
-              <span className="text-ochre font-semibold">
-                {Number(listing.price_per_hour).toFixed(0)} RON / oră
-              </span>
-            ) : null}
+          <div className="text-[10px] sm:text-[11px] text-ink-muted mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
             {listing.deposit_ron && Number(listing.deposit_ron) > 0 ? (
               <span>
                 Garanție: {Number(listing.deposit_ron).toFixed(0)} RON
@@ -234,8 +232,9 @@ export function ObjectCard({ listing }: { listing: ListingWithDetails }) {
         </div>
       </div>
 
-      {/* 6. Footer Card — Buton rafinat care se aprinde în verde-smarald la hover pe card */}
-      <footer className="pt-3">
+      {/* 6. Footer Card — Ascuns pe mobil (`hidden sm:flex`) deoarece poza și titlul sunt deja clickable,
+          păstrând cardurile de 2 coloane curate și aerisite pe ecrane mici. */}
+      <footer className="hidden sm:flex pt-3">
         <Link
           href={`/obiect/${listing.id}`}
           className="w-full inline-flex items-center justify-center gap-2 bg-ochre-light/70 text-ochre border border-ochre/20 group-hover:bg-ochre group-hover:text-white group-hover:border-ochre text-xs font-semibold py-2.5 px-4 rounded-xl transition-all"

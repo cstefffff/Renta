@@ -184,12 +184,6 @@ export function MyListingCard({ item }: { item: MyListingItem }) {
               </span>
               <span className="text-xs text-ink-muted"> / zi</span>
             </div>
-
-            {item.price_per_hour && (
-              <div className="text-xs text-ochre font-bold">
-                {Number(item.price_per_hour).toFixed(0)} RON / oră
-              </div>
-            )}
           </div>
         </div>
       </div>

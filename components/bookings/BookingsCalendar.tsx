@@ -56,6 +56,8 @@ export interface BookingsCalendarProps {
   onRoleFilterChange?: (role: "all" | CalendarRole) => void;
   onOpenFullCalendar?: () => void;
   onJumpToBooking?: (booking: BookingWithDetails, role: CalendarRole) => void;
+  /** Ascunde sub-lista de carduri a zilei selectate în varianta compactă când lista principală filtrează deja live. */
+  hideSelectedDaySummary?: boolean;
 }
 
 interface BookingVisualStyle {
@@ -66,11 +68,13 @@ interface BookingVisualStyle {
 }
 
 /**
- * Mapează statusul și rolul unei rezervări la codificarea vizuală RentA.
+ * Mapează statusul unei rezervări la cele 3 coduri vizuale RentA (1:1 cu cardurile KPI):
+ * - Amber (`pending`) -> În așteptare
+ * - Emerald (`confirmed` / activă, indiferent de rol) -> Activă
+ * - Slate (`completed`) -> Finalizată
  */
 function getBookingVisualStyle(
-  booking: BookingWithDetails,
-  role: CalendarRole
+  booking: BookingWithDetails
 ): BookingVisualStyle {
   if (booking.status === "pending") {
     return {
@@ -88,27 +92,18 @@ function getBookingVisualStyle(
       label: "Finalizată",
     };
   }
-  // Rezervare confirmată: verde smarald pentru „Dat în chirie” (owner), albastru pentru „Închiriat de tine” (renter)
-  if (role === "owner") {
-    return {
-      dotClass: "bg-ochre",
-      pillClass: "bg-ochre-light text-ochre border-ochre/30",
-      cellTintClass: "bg-ochre-light/60",
-      label: "Dat în chirie",
-    };
-  }
+  // Rezervare activă/confirmată (atât primită cât și trimisă): unificată vizual pe verde emerald
   return {
-    dotClass: "bg-sky-600",
-    pillClass: "bg-sky-50 text-sky-700 border-sky-200",
-    cellTintClass: "bg-sky-50/75",
-    label: "Închiriat de tine",
+    dotClass: "bg-emerald-500",
+    pillClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
+    cellTintClass: "bg-emerald-50/75",
+    label: "Activă",
   };
 }
 
 const LEGEND_ITEMS = [
-  { label: "Dat în chirie", dotClass: "bg-ochre" },
-  { label: "Închiriat de tine", dotClass: "bg-sky-600" },
   { label: "În așteptare", dotClass: "bg-amber-500" },
+  { label: "Activă", dotClass: "bg-emerald-500" },
   { label: "Finalizată", dotClass: "bg-slate-400" },
 ] as const;
 
@@ -122,6 +117,7 @@ export function BookingsCalendar({
   onRoleFilterChange,
   onOpenFullCalendar,
   onJumpToBooking,
+  hideSelectedDaySummary = false,
 }: BookingsCalendarProps) {
   // Stare internă de fallback dacă componenta părinte nu controlează `roleFilter`
   const [internalRoleFilter, setInternalRoleFilter] = useState<
@@ -327,20 +323,20 @@ export function BookingsCalendar({
     return (
       <aside
         aria-label="Calendar rapid al rezervărilor"
-        className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-4"
+        className="bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-4 shadow-xs space-y-3"
       >
         {/* Antet calendar compact */}
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h2 className="font-display text-base font-bold text-ink leading-tight">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="font-display text-sm sm:text-base font-bold text-ink leading-tight truncate">
               {monthTitle}
             </h2>
-            <p className="text-xs text-ink-muted mt-0.5">
+            <p className="text-[11px] text-ink-muted mt-0.5 truncate">
               {occupiedDaysCount === 0
                 ? "Nicio zi ocupată în această lună"
                 : occupiedDaysCount === 1
-                  ? "1 zi cu echipamente programate"
-                  : `${occupiedDaysCount} zile cu echipamente programate`}
+                  ? "1 zi ocupată"
+                  : `${occupiedDaysCount} zile ocupate`}
             </p>
           </div>
 
@@ -349,7 +345,7 @@ export function BookingsCalendar({
               type="button"
               onClick={handlePrevMonth}
               aria-label="Luna anterioară"
-              className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition-colors"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition-colors cursor-pointer"
             >
               <ChevronLeft
                 className="w-4 h-4"
@@ -360,7 +356,7 @@ export function BookingsCalendar({
             <button
               type="button"
               onClick={handleGoToday}
-              className="px-2.5 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors"
+              className="px-2 sm:px-2.5 h-7 sm:h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors cursor-pointer"
             >
               Azi
             </button>
@@ -368,7 +364,7 @@ export function BookingsCalendar({
               type="button"
               onClick={handleNextMonth}
               aria-label="Luna următoare"
-              className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition-colors"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition-colors cursor-pointer"
             >
               <ChevronRight
                 className="w-4 h-4"
@@ -422,7 +418,7 @@ export function BookingsCalendar({
               const isToday = todayKey === cell.dateKey;
               const isSelected = selectedDate === cell.dateKey;
               const primaryStyle = hasBookings
-                ? getBookingVisualStyle(dayEntries[0].booking, dayEntries[0].role)
+                ? getBookingVisualStyle(dayEntries[0].booking)
                 : null;
 
               const ariaSummary = hasBookings
@@ -442,7 +438,7 @@ export function BookingsCalendar({
                   onClick={() =>
                     handleDayClick(cell.dateKey, cell.isCurrentMonth)
                   }
-                  className={`aspect-square min-h-[38px] rounded-xl flex flex-col items-center justify-center gap-1 text-xs transition-all border ${
+                  className={`aspect-square min-h-[34px] sm:min-h-[38px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-xs transition-all border cursor-pointer ${
                     isSelected
                       ? "ring-2 ring-ochre ring-offset-1 border-ochre bg-ochre-light text-ink font-bold shadow-sm"
                       : !cell.isCurrentMonth
@@ -465,10 +461,7 @@ export function BookingsCalendar({
                     aria-hidden="true"
                   >
                     {dayEntries.slice(0, 3).map((entry) => {
-                      const style = getBookingVisualStyle(
-                        entry.booking,
-                        entry.role
-                      );
+                      const style = getBookingVisualStyle(entry.booking);
                       return (
                         <span
                           key={`${entry.role}-${entry.booking.id}`}
@@ -483,8 +476,8 @@ export function BookingsCalendar({
           </div>
         </div>
 
-        {/* Legendă compactă */}
-        <div className="pt-3 border-t border-slate-100 grid grid-cols-2 gap-x-3 gap-y-1.5">
+        {/* Legendă compactă — 3 coduri pe un singur rând */}
+        <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 whitespace-nowrap">
           {LEGEND_ITEMS.map((item) => (
             <div
               key={item.label}
@@ -494,13 +487,13 @@ export function BookingsCalendar({
                 className={`w-2 h-2 rounded-full shrink-0 ${item.dotClass}`}
                 aria-hidden="true"
               />
-              <span className="truncate">{item.label}</span>
+              <span>{item.label}</span>
             </div>
           ))}
         </div>
 
-        {/* Panoul zilei selectate */}
-        {selectedDate && (
+        {/* Panoul zilei selectate (opțional, ascuns când lista de rezervări alăturată filtrează deja live) */}
+        {selectedDate && !hideSelectedDaySummary && (
           <div className="pt-3 border-t border-slate-100 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -532,10 +525,7 @@ export function BookingsCalendar({
             ) : (
               <ul className="space-y-2">
                 {selectedDayEntries.map((entry) => {
-                  const style = getBookingVisualStyle(
-                    entry.booking,
-                    entry.role
-                  );
+                  const style = getBookingVisualStyle(entry.booking);
                   return (
                     <li
                       key={`${entry.role}-${entry.booking.id}`}
@@ -642,7 +632,7 @@ export function BookingsCalendar({
   return (
     <div className="space-y-6">
       {/* Cardul calendarului lunar complet */}
-      <section className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
+      <section className="bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-6 shadow-sm space-y-5">
         {/* Bară superioară: navigare lună + filtre rapide rol + toggle finalizate */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100">
           {/* Stânga: Titlu lună + săgeți navigare */}
@@ -786,117 +776,135 @@ export function BookingsCalendar({
           </span>
         </div>
 
-        {/* Grila lunară mare (overflow-x-auto pe ecrane foarte înguste ca etichetele să rămână lizibile) */}
-        <div className="overflow-x-auto -mx-1 px-1">
-          <div className="min-w-[640px] space-y-1.5">
-            {/* Antet zile săptămână */}
-            <div className="grid grid-cols-7 gap-2">
-              {WEEKDAY_SHORT_RO.map((dayName) => (
-                <div
-                  key={dayName}
-                  className="text-xs font-semibold text-ink-muted text-center py-1.5 bg-slate-50 rounded-lg border border-slate-200/70"
+        {/* Grila lunară adaptivă:
+            - Pe mobil (< md): celule compacte touch-friendly (`min-h-[48px] p-1`) cu numărul
+              zilei și puncte colorate, astfel încât toate cele 7 coloane încap nativ la 360px
+              fără scroll orizontal.
+            - Pe tabletă / desktop (`md+`): celule extinse (`md:min-h-[110px] md:p-2`) cu
+              pilulele complete ce conțin titlul fiecărui echipament. */}
+        <div className="space-y-1.5">
+          {/* Antet zile săptămână */}
+          <div className="grid grid-cols-7 gap-1 md:gap-2">
+            {WEEKDAY_SHORT_RO.map((dayName) => (
+              <div
+                key={dayName}
+                className="text-[11px] md:text-xs font-semibold text-ink-muted text-center py-1 md:py-1.5 bg-slate-50 rounded-lg border border-slate-200/70"
+              >
+                {dayName}
+              </div>
+            ))}
+          </div>
+
+          {/* Celule zile */}
+          <div className="grid grid-cols-7 gap-1 md:gap-2">
+            {gridCells.map((cell) => {
+              const dayEntries = cell.isCurrentMonth
+                ? monthBookingsMap.get(cell.dateKey) ?? []
+                : [];
+              const isToday = todayKey === cell.dateKey;
+              const isSelected = selectedDate === cell.dateKey;
+              const visiblePills = dayEntries.slice(0, 2);
+              const overflowCount = Math.max(0, dayEntries.length - 2);
+
+              const ariaSummary =
+                dayEntries.length > 0
+                  ? `${formatDateRoFull(cell.dateKey)}, ${
+                      dayEntries.length === 1
+                        ? "1 rezervare"
+                        : `${dayEntries.length} rezervări`
+                    }`
+                  : `${formatDateRoFull(cell.dateKey)}, nicio rezervare`;
+
+              return (
+                <button
+                  key={cell.dateKey}
+                  type="button"
+                  aria-label={ariaSummary}
+                  aria-pressed={isSelected}
+                  onClick={() =>
+                    handleDayClick(cell.dateKey, cell.isCurrentMonth)
+                  }
+                  className={`min-h-[48px] md:min-h-[110px] p-1 md:p-2 rounded-xl border text-center md:text-left flex flex-col items-center md:items-stretch justify-center md:justify-start gap-0.5 md:gap-1.5 transition-all ${
+                    isSelected
+                      ? "ring-2 ring-ochre border-ochre bg-ochre-light/40 shadow-sm"
+                      : !cell.isCurrentMonth
+                        ? "border-slate-100 bg-slate-50/50 text-slate-300 hover:bg-slate-50"
+                        : isToday
+                          ? "border-ochre/60 bg-ochre-light/25 hover:border-ochre"
+                          : dayEntries.length > 0
+                            ? "border-slate-200/90 bg-white hover:border-ochre/50 hover:shadow-sm"
+                            : "border-slate-200/70 bg-white hover:bg-slate-50/80"
+                  }`}
                 >
-                  {dayName}
-                </div>
-              ))}
-            </div>
-
-            {/* Celule zile */}
-            <div className="grid grid-cols-7 gap-2">
-              {gridCells.map((cell) => {
-                const dayEntries = cell.isCurrentMonth
-                  ? monthBookingsMap.get(cell.dateKey) ?? []
-                  : [];
-                const isToday = todayKey === cell.dateKey;
-                const isSelected = selectedDate === cell.dateKey;
-                const visiblePills = dayEntries.slice(0, 2);
-                const overflowCount = Math.max(0, dayEntries.length - 2);
-
-                const ariaSummary =
-                  dayEntries.length > 0
-                    ? `${formatDateRoFull(cell.dateKey)}, ${
-                        dayEntries.length === 1
-                          ? "1 rezervare"
-                          : `${dayEntries.length} rezervări`
-                      }`
-                    : `${formatDateRoFull(cell.dateKey)}, nicio rezervare`;
-
-                return (
-                  <button
-                    key={cell.dateKey}
-                    type="button"
-                    aria-label={ariaSummary}
-                    aria-pressed={isSelected}
-                    onClick={() =>
-                      handleDayClick(cell.dateKey, cell.isCurrentMonth)
-                    }
-                    className={`min-h-[96px] sm:min-h-[112px] p-2 rounded-xl border text-left flex flex-col justify-start gap-1.5 transition-all ${
-                      isSelected
-                        ? "ring-2 ring-ochre border-ochre bg-ochre-light/40 shadow-sm"
-                        : !cell.isCurrentMonth
-                          ? "border-slate-100 bg-slate-50/50 text-slate-300 hover:bg-slate-50"
+                  {/* Numărul zilei + badge Azi (vizibil pe md+) */}
+                  <div className="flex items-center justify-center md:justify-between gap-1 w-full">
+                    <span
+                      className={`text-xs font-bold leading-none ${
+                        !cell.isCurrentMonth
+                          ? "text-slate-300"
                           : isToday
-                            ? "border-ochre/60 bg-ochre-light/25 hover:border-ochre"
-                            : dayEntries.length > 0
-                              ? "border-slate-200/90 bg-white hover:border-ochre/50 hover:shadow-sm"
-                              : "border-slate-200/70 bg-white hover:bg-slate-50/80"
-                    }`}
-                  >
-                    {/* Numărul zilei + badge Azi */}
-                    <div className="flex items-center justify-between gap-1 w-full">
-                      <span
-                        className={`text-xs font-bold leading-none ${
-                          !cell.isCurrentMonth
-                            ? "text-slate-300"
-                            : isToday
-                              ? "text-ochre"
-                              : "text-ink"
-                        }`}
-                      >
-                        {cell.day}
+                            ? "text-ochre"
+                            : "text-ink"
+                      }`}
+                    >
+                      {cell.day}
+                    </span>
+                    {isToday && (
+                      <span className="hidden md:inline-flex px-1.5 py-0.5 rounded-full bg-ochre text-white text-[10px] font-semibold leading-none">
+                        Azi
                       </span>
-                      {isToday && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-ochre text-white text-[10px] font-semibold leading-none">
-                          Azi
+                    )}
+                  </div>
+
+                  {/* Indicator compact cu puncte colorate pe mobil (< md) */}
+                  {dayEntries.length > 0 && (
+                    <span
+                      className="md:hidden flex items-center justify-center gap-0.5 mt-1 h-1.5"
+                      aria-hidden="true"
+                    >
+                      {dayEntries.slice(0, 3).map((entry) => {
+                        const style = getBookingVisualStyle(entry.booking);
+                        return (
+                          <span
+                            key={`${entry.role}-${entry.booking.id}`}
+                            className={`w-1.5 h-1.5 rounded-full ${style.dotClass}`}
+                          />
+                        );
+                      })}
+                    </span>
+                  )}
+
+                  {/* Pastilele cu numele echipamentelor direct în zi (doar md+) */}
+                  {visiblePills.length > 0 && (
+                    <div className="hidden md:flex flex-col w-full gap-1">
+                      {visiblePills.map((entry) => {
+                        const style = getBookingVisualStyle(entry.booking);
+                        return (
+                          <span
+                            key={`${entry.role}-${entry.booking.id}`}
+                            className={`flex items-center gap-1 w-full rounded-md border px-1.5 py-0.5 text-[11px] font-medium leading-tight ${style.pillClass}`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dotClass}`}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">
+                              {entry.booking.listing?.title || "Echipament"}
+                            </span>
+                          </span>
+                        );
+                      })}
+
+                      {overflowCount > 0 && (
+                        <span className="inline-flex items-center self-start px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                          +{overflowCount}
                         </span>
                       )}
                     </div>
-
-                    {/* Pastilele cu numele echipamentelor direct în zi */}
-                    {visiblePills.length > 0 && (
-                      <div className="w-full space-y-1">
-                        {visiblePills.map((entry) => {
-                          const style = getBookingVisualStyle(
-                            entry.booking,
-                            entry.role
-                          );
-                          return (
-                            <span
-                              key={`${entry.role}-${entry.booking.id}`}
-                              className={`flex items-center gap-1 w-full rounded-md border px-1.5 py-0.5 text-[11px] font-medium leading-tight ${style.pillClass}`}
-                            >
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dotClass}`}
-                                aria-hidden="true"
-                              />
-                              <span className="truncate">
-                                {entry.booking.listing?.title || "Echipament"}
-                              </span>
-                            </span>
-                          );
-                        })}
-
-                        {overflowCount > 0 && (
-                          <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-semibold">
-                            +{overflowCount}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>

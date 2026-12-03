@@ -65,7 +65,7 @@ export function CookieConsentBanner() {
     <aside
       role="dialog"
       aria-label="Preferințe fișiere cookie"
-      className="fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-3xl print:hidden"
+      className="fixed bottom-[4.5rem] md:bottom-4 left-4 right-4 z-50 mx-auto max-w-3xl print:hidden"
     >
       <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">

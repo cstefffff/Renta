@@ -40,10 +40,10 @@ export function SidebarRail() {
   return (
     <aside
       aria-label="Bară laterală aplicație"
-      className="hidden md:flex w-20 px-1.5 overflow-x-hidden flex-col items-center justify-between py-4 bg-white border-r border-slate-200 shrink-0 sticky top-0 h-dvh z-40"
+      className="hidden md:flex w-20 px-1.5 overflow-x-hidden overflow-y-auto no-scrollbar flex-col items-center justify-between py-3 bg-white border-r border-slate-200 shrink-0 sticky top-0 h-dvh z-40"
     >
       {/* Partea de sus: Brand Icon + Buton Adaugă Obiect (+ Listează) */}
-      <div className="w-full flex flex-col items-center gap-3">
+      <div className="w-full flex flex-col items-center gap-2">
         <Link
           href="/"
           title="RentA Store — Acasă"

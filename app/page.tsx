@@ -157,12 +157,13 @@ export default async function HomePage({ searchParams }: HomePageProps) {
           className="relative bg-slate-50 border border-slate-200/90 rounded-2xl p-2 grid grid-cols-1 sm:grid-cols-12 gap-2"
         >
           <div className="sm:col-span-5">
+            {/* text-base (16px) pe mobil previne auto-zoom-ul forțat de iOS Safari la focus */}
             <input
               type="text"
               name="q"
               aria-label="Caută echipamente"
               placeholder="Ce vrei să închiriezi? Ex: bormașină, cameră Sony, cort..."
-              className="w-full bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-ochre focus:ring-2 focus:ring-ochre/15 transition-all"
+              className="w-full bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-ochre focus:ring-2 focus:ring-ochre/15 transition-all"
             />
           </div>
           <div className="sm:col-span-3">
@@ -207,11 +208,14 @@ export default async function HomePage({ searchParams }: HomePageProps) {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        {/* Pe mobil (< md) afișăm pașii ca un carusel orizontal compact `snap-x` (~140px înălțime),
+            astfel încât primele echipamente din feed să apară imediat pe ecran; pe desktop (`md:`)
+            revine la grila clasică pe 3 coloane. */}
+        <div className="flex md:grid md:grid-cols-3 gap-3 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar -mx-4 px-4 md:mx-0 md:px-0 pb-1 md:pb-0">
           {HOW_IT_WORKS_STEPS.map((item) => (
             <div
               key={item.step}
-              className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs flex items-start gap-3"
+              className="min-w-[260px] w-[82%] sm:w-[68%] md:w-auto shrink-0 md:shrink snap-start bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs flex items-start gap-3"
             >
               <span className="w-7 h-7 rounded-full bg-ochre text-white font-display font-bold text-xs inline-flex items-center justify-center shadow-xs shrink-0 mt-0.5">
                 {item.step}

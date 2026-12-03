@@ -245,13 +245,15 @@ export default async function ProfilPage({
                     {profileData.city}
                   </strong>
                 </span>
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 min-w-0">
                   <Mail
                     className="w-3.5 h-3.5 text-ink-muted shrink-0"
                     strokeWidth={1.8}
                     aria-hidden="true"
                   />
-                  <span>{profileData.email}</span>
+                  <span className="break-all sm:break-normal">
+                    {profileData.email}
+                  </span>
                 </span>
                 {isCompany && profileData.company_cui && (
                   <span className="font-mono text-[11px] bg-slate-100 text-ink px-2 py-0.5 rounded-md">
@@ -262,47 +264,72 @@ export default async function ProfilPage({
             </div>
           </div>
 
-          {/* Dreapta: Acțiuni Rapide */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          {/* Dreapta: Acțiuni Rapide — grilă 2 coloane echilibrată pe mobil (`360px`), flex-wrap pe `sm+` */}
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 w-full lg:w-auto">
+            <Link
+              href={`/profil/${profileData.id}`}
+              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-ink text-xs font-semibold transition-all text-center"
+            >
+              <User
+                className="w-4 h-4 text-ochre shrink-0"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+              <span className="truncate">Profil public</span>
+            </Link>
+
             <Link
               href="/listarile-mele"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-ink text-xs font-semibold transition-all"
+              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-ink text-xs font-semibold transition-all text-center"
             >
               <Package
                 className="w-4 h-4 text-ochre shrink-0"
                 strokeWidth={1.8}
                 aria-hidden="true"
               />
-              <span>Inventarul meu ({myListings.length})</span>
+              <span className="truncate">
+                Inventarul meu ({myListings.length})
+              </span>
             </Link>
 
             <Link
               href="/rezervarile-mele"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-ink text-xs font-semibold transition-all"
+              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-ink text-xs font-semibold transition-all text-center"
             >
               <CalendarDays
                 className="w-4 h-4 text-ochre shrink-0"
                 strokeWidth={1.8}
                 aria-hidden="true"
               />
-              <span>Rezervări</span>
+              <span className="truncate">Rezervări</span>
             </Link>
 
             <Link
               href="/listarile-mele/nou"
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-ochre hover:bg-ochre/90 text-white text-xs font-semibold shadow-xs transition-all"
+              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl bg-ochre hover:bg-ochre/90 text-white text-xs font-semibold shadow-xs transition-all text-center"
             >
-              <Plus className="w-4 h-4 shrink-0" strokeWidth={2} aria-hidden="true" />
-              <span>Listează obiect</span>
+              <Plus
+                className="w-4 h-4 shrink-0"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+              <span className="truncate">Listează obiect</span>
             </Link>
 
-            <form action={signOutAction}>
+            <form
+              action={signOutAction}
+              className="col-span-2 sm:col-span-1 sm:w-auto"
+            >
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-rose-50 text-ink-muted hover:text-rose-700 border border-slate-200/90 hover:border-rose-200 text-xs font-semibold transition-all cursor-pointer"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl bg-white hover:bg-rose-50 text-ink-muted hover:text-rose-700 border border-slate-200/90 hover:border-rose-200 text-xs font-semibold transition-all cursor-pointer"
                 title="Deconectare din cont"
               >
-                <LogOut className="w-4 h-4 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+                <LogOut
+                  className="w-4 h-4 shrink-0"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
                 <span>Delogare</span>
               </button>
             </form>

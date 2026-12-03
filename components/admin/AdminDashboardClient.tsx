@@ -379,13 +379,13 @@ function BreakdownChartCard({
   const totalCount = items.reduce((acc, item) => acc + item.count, 0);
 
   return (
-    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col justify-between space-y-4">
+    <div className="min-w-0 bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col justify-between space-y-4">
       <div className="flex items-start justify-between gap-2">
-        <div>
+        <div className="min-w-0">
           <h3 className="font-display font-bold text-sm text-ink">{title}</h3>
           <p className="text-xs text-ink-muted mt-0.5">{subtitle}</p>
         </div>
-        <span className="font-mono text-[11px] font-semibold text-ink bg-slate-100 px-2 py-0.5 rounded-md">
+        <span className="font-mono text-[11px] font-semibold text-ink bg-slate-100 px-2 py-0.5 rounded-md shrink-0">
           Total: {totalCount}
         </span>
       </div>
@@ -1301,9 +1301,9 @@ export function AdminDashboardClient({
   ];
 
   return (
-    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-6 overflow-x-clip">
       {/* Antet Super-Admin Command Center */}
-      <div className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-ochre-light text-ochre font-semibold text-xs">
@@ -1389,7 +1389,7 @@ export function AdminDashboardClient({
             au fost detectate în Supabase. Rulează fișierul de migrație de mai
             jos în <strong>Supabase SQL Editor</strong>, apoi reîncarcă pagina:
           </p>
-          <div className="bg-white/90 border border-amber-200 rounded-xl px-4 py-2.5 font-mono text-xs text-ink select-all">
+          <div className="bg-white/90 border border-amber-200 rounded-xl px-4 py-2.5 font-mono text-xs text-ink select-all break-all">
             supabase/migrations/008_admin_panel_and_audit.sql
           </div>
         </div>
@@ -1432,13 +1432,13 @@ export function AdminDashboardClient({
         </div>
       )}
 
-      {/* Container Principal cu 6 Tab-uri */}
+      {/* Container Principal cu 7 Tab-uri */}
       <div className="bg-white border border-slate-200/90 rounded-2xl shadow-sm overflow-hidden">
-        {/* Bara de navigare Tab-uri */}
+        {/* Bara de navigare Tab-uri — scroll orizontal curat pe mobil, wrap pe desktop */}
         <div
           role="tablist"
           aria-label="Secțiuni Command Center RentA"
-          className="flex flex-wrap items-center gap-1.5 p-3 border-b border-slate-200 bg-slate-50/70"
+          className="flex items-center gap-1.5 overflow-x-auto md:flex-wrap no-scrollbar p-3 border-b border-slate-200 bg-slate-50/70"
         >
           {tabs.map((tab) => {
             const Icon = tab.icon;
@@ -1450,7 +1450,7 @@ export function AdminDashboardClient({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all ${
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 whitespace-nowrap min-h-[40px] md:min-h-0 ${
                   isActive
                     ? "bg-ochre text-white shadow-xs"
                     : "bg-white text-ink-muted hover:text-ink hover:bg-slate-100 border border-slate-200/80"
@@ -1471,21 +1471,21 @@ export function AdminDashboardClient({
         </div>
 
         {/* Conținut Tab Activ */}
-        <div className="p-5 sm:p-6">
+        <div className="p-4 sm:p-6">
           {/* ==============================================================
               TAB 1: OVERVIEW & METRICI (IMPLICIT)
               ============================================================== */}
           {activeTab === "overview" && (
             <div className="space-y-6">
-              {/* 8 Carduri KPI (2 rânduri x 4 coloane pe desktop xl) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              {/* 8 Carduri KPI (2 coloane compacte pe mobil, 4 coloane pe desktop lg) */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                 {/* KPI 1: GMV Total & Comisioane (10%) */}
-                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-2.5">
+                <div className="min-w-0 bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-5 shadow-sm space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink-muted">
+                    <span className="text-xs font-medium text-ink-muted truncate">
                       GMV Total
                     </span>
-                    <span className="p-1.5 rounded-lg bg-ochre-light text-ochre">
+                    <span className="p-1.5 rounded-lg bg-ochre-light text-ochre shrink-0">
                       <TrendingUp
                         className="w-4 h-4"
                         strokeWidth={1.8}
@@ -1493,13 +1493,13 @@ export function AdminDashboardClient({
                       />
                     </span>
                   </div>
-                  <div className="font-display text-2xl font-extrabold text-ink">
+                  <div className="font-display text-xl sm:text-2xl font-extrabold text-ink break-words">
                     {formatRon(kpis.totalGmvRon)}{" "}
-                    <span className="text-sm font-semibold text-ink-muted">
+                    <span className="text-xs sm:text-sm font-semibold text-ink-muted">
                       RON
                     </span>
                   </div>
-                  <div className="text-xs text-ink-muted flex items-center justify-between pt-2 border-t border-slate-100">
+                  <div className="text-xs text-ink-muted flex flex-wrap items-center justify-between gap-1 pt-2 border-t border-slate-100">
                     <span>Comisioane RentA (10%)</span>
                     <strong className="font-mono text-ochre font-semibold">
                       {formatRon(kpis.totalCommissionRon)} RON
@@ -1508,12 +1508,12 @@ export function AdminDashboardClient({
                 </div>
 
                 {/* KPI 2: Fonduri în Escrow + Valoare Medie (AOV) */}
-                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-2.5">
+                <div className="min-w-0 bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-5 shadow-sm space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink-muted">
+                    <span className="text-xs font-medium text-ink-muted truncate">
                       Fonduri în Escrow
                     </span>
-                    <span className="p-1.5 rounded-lg bg-sky-50 text-sky-700">
+                    <span className="p-1.5 rounded-lg bg-sky-50 text-sky-700 shrink-0">
                       <Wallet
                         className="w-4 h-4"
                         strokeWidth={1.8}
@@ -1521,13 +1521,13 @@ export function AdminDashboardClient({
                       />
                     </span>
                   </div>
-                  <div className="font-display text-2xl font-extrabold text-ink">
+                  <div className="font-display text-xl sm:text-2xl font-extrabold text-ink break-words">
                     {formatRon(kpis.escrowHeldRon)}{" "}
-                    <span className="text-sm font-semibold text-ink-muted">
+                    <span className="text-xs sm:text-sm font-semibold text-ink-muted">
                       RON
                     </span>
                   </div>
-                  <div className="text-xs text-ink-muted flex items-center justify-between pt-2 border-t border-slate-100">
+                  <div className="text-xs text-ink-muted flex flex-wrap items-center justify-between gap-1 pt-2 border-t border-slate-100">
                     <span>Valoare Medie (AOV)</span>
                     <strong className="font-mono text-ink font-semibold">
                       {formatRon(kpis.averageBookingValueRon)} RON
@@ -1536,12 +1536,12 @@ export function AdminDashboardClient({
                 </div>
 
                 {/* KPI 3: Utilizatori (Personal vs Business + Verificări) */}
-                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-2.5">
+                <div className="min-w-0 bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-5 shadow-sm space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink-muted">
+                    <span className="text-xs font-medium text-ink-muted truncate">
                       Utilizatori
                     </span>
-                    <span className="p-1.5 rounded-lg bg-slate-100 text-ink">
+                    <span className="p-1.5 rounded-lg bg-slate-100 text-ink shrink-0">
                       <Users
                         className="w-4 h-4"
                         strokeWidth={1.8}
@@ -1549,18 +1549,18 @@ export function AdminDashboardClient({
                       />
                     </span>
                   </div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="font-display text-2xl font-extrabold text-ink">
+                  <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+                    <div className="font-display text-xl sm:text-2xl font-extrabold text-ink">
                       {kpis.totalUsers}
                     </div>
                     <div className="font-mono text-[11px] text-ink-muted">
                       {kpis.personalUsers} Pers. / {kpis.businessUsers} Bus.
                     </div>
                   </div>
-                  <div className="text-xs text-ink-muted flex items-center justify-between pt-2 border-t border-slate-100">
+                  <div className="text-xs text-ink-muted flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
                     <span className="inline-flex items-center gap-1">
                       <Phone
-                        className="w-3 h-3 text-emerald-600"
+                        className="w-3 h-3 text-emerald-600 shrink-0"
                         strokeWidth={1.8}
                         aria-hidden="true"
                       />
@@ -1568,7 +1568,7 @@ export function AdminDashboardClient({
                     </span>
                     <span className="inline-flex items-center gap-1">
                       <BadgeCheck
-                        className="w-3 h-3 text-ochre"
+                        className="w-3 h-3 text-ochre shrink-0"
                         strokeWidth={1.8}
                         aria-hidden="true"
                       />
@@ -1578,12 +1578,12 @@ export function AdminDashboardClient({
                 </div>
 
                 {/* KPI 4: Anunțuri (Active / Pe pauză / Arhivate) */}
-                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-2.5">
+                <div className="min-w-0 bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-5 shadow-sm space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink-muted">
+                    <span className="text-xs font-medium text-ink-muted truncate">
                       Anunțuri Catalog
                     </span>
-                    <span className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700">
+                    <span className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700 shrink-0">
                       <Package
                         className="w-4 h-4"
                         strokeWidth={1.8}
@@ -1591,10 +1591,10 @@ export function AdminDashboardClient({
                       />
                     </span>
                   </div>
-                  <div className="font-display text-2xl font-extrabold text-ink">
+                  <div className="font-display text-xl sm:text-2xl font-extrabold text-ink">
                     {kpis.totalListings}
                   </div>
-                  <div className="text-[11px] font-mono text-ink-muted flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <div className="text-[11px] font-mono text-ink-muted flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pt-2 border-t border-slate-100">
                     <span className="text-emerald-700 font-semibold">
                       Active: {kpis.activeListings}
                     </span>
@@ -1606,12 +1606,12 @@ export function AdminDashboardClient({
                 </div>
 
                 {/* KPI 5: Rezervări (Finalizate / Active / Conversie %) */}
-                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-2.5">
+                <div className="min-w-0 bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-5 shadow-sm space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink-muted">
+                    <span className="text-xs font-medium text-ink-muted truncate">
                       Rezervări
                     </span>
-                    <span className="p-1.5 rounded-lg bg-indigo-50 text-indigo-700">
+                    <span className="p-1.5 rounded-lg bg-indigo-50 text-indigo-700 shrink-0">
                       <CalendarCheck
                         className="w-4 h-4"
                         strokeWidth={1.8}
@@ -1619,15 +1619,15 @@ export function AdminDashboardClient({
                       />
                     </span>
                   </div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="font-display text-2xl font-extrabold text-ink">
+                  <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+                    <div className="font-display text-xl sm:text-2xl font-extrabold text-ink">
                       {kpis.totalBookings}
                     </div>
                     <span className="font-mono text-[11px] px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold">
                       Conv. {kpis.conversionRatePercent}%
                     </span>
                   </div>
-                  <div className="text-xs text-ink-muted flex items-center justify-between pt-2 border-t border-slate-100">
+                  <div className="text-xs text-ink-muted flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
                     <span>
                       Finalizate:{" "}
                       <strong className="font-mono text-ink">
@@ -1644,12 +1644,12 @@ export function AdminDashboardClient({
                 </div>
 
                 {/* KPI 6: Facturi SRL Emise */}
-                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-2.5">
+                <div className="min-w-0 bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-5 shadow-sm space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink-muted">
+                    <span className="text-xs font-medium text-ink-muted truncate">
                       Facturi SRL Emise
                     </span>
-                    <span className="p-1.5 rounded-lg bg-slate-100 text-ink">
+                    <span className="p-1.5 rounded-lg bg-slate-100 text-ink shrink-0">
                       <FileText
                         className="w-4 h-4"
                         strokeWidth={1.8}
@@ -1657,10 +1657,10 @@ export function AdminDashboardClient({
                       />
                     </span>
                   </div>
-                  <div className="font-display text-2xl font-extrabold text-ink">
+                  <div className="font-display text-xl sm:text-2xl font-extrabold text-ink">
                     {kpis.totalInvoices}
                   </div>
-                  <div className="text-xs flex items-center justify-between pt-2 border-t border-slate-100">
+                  <div className="text-xs flex flex-wrap items-center justify-between gap-1 pt-2 border-t border-slate-100">
                     <span className="text-ink-muted">Evidență RO e-Factura</span>
                     <button
                       type="button"
@@ -1669,7 +1669,7 @@ export function AdminDashboardClient({
                     >
                       <span>Vezi facturi</span>
                       <ArrowRight
-                        className="w-3 h-3"
+                        className="w-3 h-3 shrink-0"
                         strokeWidth={1.8}
                         aria-hidden="true"
                       />
@@ -1678,12 +1678,12 @@ export function AdminDashboardClient({
                 </div>
 
                 {/* KPI 7: Rating Mediu Platformă */}
-                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-2.5">
+                <div className="min-w-0 bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-5 shadow-sm space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink-muted">
+                    <span className="text-xs font-medium text-ink-muted truncate">
                       Rating Mediu Platformă
                     </span>
-                    <span className="p-1.5 rounded-lg bg-amber-50 text-amber-500">
+                    <span className="p-1.5 rounded-lg bg-amber-50 text-amber-500 shrink-0">
                       <Star
                         className="w-4 h-4 fill-amber-400 text-amber-500"
                         strokeWidth={1.8}
@@ -1692,7 +1692,7 @@ export function AdminDashboardClient({
                     </span>
                   </div>
                   <div className="flex items-baseline gap-1.5">
-                    <span className="font-display text-2xl font-extrabold text-ink">
+                    <span className="font-display text-xl sm:text-2xl font-extrabold text-ink">
                       {kpis.avgPlatformRating !== null
                         ? kpis.avgPlatformRating.toFixed(2)
                         : "—"}
@@ -1701,7 +1701,7 @@ export function AdminDashboardClient({
                       / 5.00
                     </span>
                   </div>
-                  <div className="text-xs text-ink-muted flex items-center justify-between pt-2 border-t border-slate-100">
+                  <div className="text-xs text-ink-muted flex flex-wrap items-center justify-between gap-1 pt-2 border-t border-slate-100">
                     <span>Calitate recenzii</span>
                     <span className="font-mono text-[11px] font-semibold text-amber-700">
                       {kpis.avgPlatformRating !== null
@@ -1713,18 +1713,18 @@ export function AdminDashboardClient({
 
                 {/* KPI 8: Alertă Operațională */}
                 <div
-                  className={`border rounded-2xl p-5 shadow-sm space-y-2.5 ${
+                  className={`min-w-0 border rounded-2xl p-3.5 sm:p-5 shadow-sm space-y-2.5 ${
                     openModerationCount > 0
                       ? "bg-rose-50/40 border-rose-200"
                       : "bg-white border-slate-200/90"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink-muted">
+                    <span className="text-xs font-medium text-ink-muted truncate">
                       Alertă Operațională
                     </span>
                     <span
-                      className={`p-1.5 rounded-lg ${
+                      className={`p-1.5 rounded-lg shrink-0 ${
                         openModerationCount > 0
                           ? "bg-rose-100 text-rose-700"
                           : "bg-emerald-50 text-emerald-700"
@@ -1737,8 +1737,8 @@ export function AdminDashboardClient({
                       />
                     </span>
                   </div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="font-display text-2xl font-extrabold text-ink">
+                  <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+                    <div className="font-display text-xl sm:text-2xl font-extrabold text-ink">
                       {openModerationCount}
                     </div>
                     <button
@@ -1753,7 +1753,7 @@ export function AdminDashboardClient({
                       {openModerationCount > 0 ? "MODERARE" : "CURAT"}
                     </button>
                   </div>
-                  <div className="text-xs text-ink-muted flex items-center justify-between pt-2 border-t border-slate-200/60">
+                  <div className="text-xs text-ink-muted flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-200/60">
                     <span>
                       Dispute:{" "}
                       <strong className="font-mono text-ink">
@@ -1801,8 +1801,8 @@ export function AdminDashboardClient({
             <div className="space-y-4">
               {/* Bară controale & filtrare */}
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2 flex-1">
-                  <div className="relative flex-1 min-w-[220px] max-w-sm">
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                  <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
                     <Search
                       className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                       strokeWidth={1.8}
@@ -1813,11 +1813,11 @@ export function AdminDashboardClient({
                       value={userSearch}
                       onChange={(e) => setUserSearch(e.target.value)}
                       placeholder="Caută după nume, firmă, CUI sau oraș..."
-                      className="catalog-input pl-9 text-xs py-2"
+                      className="catalog-input pl-9 text-base sm:text-xs py-2"
                     />
                   </div>
 
-                  <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-1 gap-1">
+                  <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-1 gap-1 max-w-full overflow-x-auto no-scrollbar">
                     {(
                       [
                         { id: "all", label: "Toți" },
@@ -1830,7 +1830,7 @@ export function AdminDashboardClient({
                         key={seg.id}
                         type="button"
                         onClick={() => setUserSegment(seg.id)}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 whitespace-nowrap ${
                           userSegment === seg.id
                             ? "bg-white text-ink shadow-xs"
                             : "text-ink-muted hover:text-ink"
@@ -1896,7 +1896,7 @@ export function AdminDashboardClient({
                       placeholder="Titlu notificare (ex: Verificare cont finalizată)"
                       required
                       maxLength={120}
-                      className="catalog-input text-xs py-2"
+                      className="catalog-input text-base sm:text-xs py-2"
                     />
                     <input
                       type="text"
@@ -1904,7 +1904,7 @@ export function AdminDashboardClient({
                       onChange={(e) => setNotifyUrl(e.target.value)}
                       placeholder="Link acțiune opțional (ex: /profil)"
                       maxLength={200}
-                      className="catalog-input text-xs py-2"
+                      className="catalog-input text-base sm:text-xs py-2"
                     />
                   </div>
 
@@ -1915,7 +1915,7 @@ export function AdminDashboardClient({
                     required
                     rows={2}
                     maxLength={600}
-                    className="catalog-input text-xs py-2"
+                    className="catalog-input text-base sm:text-xs py-2"
                   />
 
                   <div className="flex items-center justify-end gap-2">
@@ -1952,8 +1952,9 @@ export function AdminDashboardClient({
                   Niciun utilizator nu corespunde filtrelor selectate.
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-slate-200/90">
-                  <table className="w-full text-left border-collapse text-xs">
+                <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
+                  <div className="inline-block min-w-full align-middle rounded-xl border border-slate-200/90 overflow-hidden">
+                    <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-ink-muted font-mono uppercase text-[11px]">
                         <th className="py-3 px-3.5">Utilizator &amp; Tip</th>
@@ -2112,7 +2113,7 @@ export function AdminDashboardClient({
                                     e.target.value as UserRole
                                   )
                                 }
-                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-mono font-semibold text-ink focus:border-ochre focus:outline-none disabled:opacity-50"
+                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-base sm:text-xs font-mono font-semibold text-ink focus:border-ochre focus:outline-none disabled:opacity-50"
                               >
                                 <option value="user">user</option>
                                 <option value="moderator">moderator</option>
@@ -2178,7 +2179,8 @@ export function AdminDashboardClient({
                         );
                       })}
                     </tbody>
-                  </table>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>
@@ -2190,8 +2192,8 @@ export function AdminDashboardClient({
           {activeTab === "listings" && (
             <div className="space-y-4">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2 flex-1">
-                  <div className="relative flex-1 min-w-[220px] max-w-sm">
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                  <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
                     <Search
                       className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                       strokeWidth={1.8}
@@ -2202,11 +2204,11 @@ export function AdminDashboardClient({
                       value={listingSearch}
                       onChange={(e) => setListingSearch(e.target.value)}
                       placeholder="Caută după titlu, #OBJ, oraș sau proprietar..."
-                      className="catalog-input pl-9 text-xs py-2"
+                      className="catalog-input pl-9 text-base sm:text-xs py-2"
                     />
                   </div>
 
-                  <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-1 gap-1">
+                  <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-1 gap-1 max-w-full overflow-x-auto no-scrollbar">
                     {(
                       [
                         { id: "all", label: "Toate" },
@@ -2219,7 +2221,7 @@ export function AdminDashboardClient({
                         key={st.id}
                         type="button"
                         onClick={() => setListingStatusFilter(st.id)}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 whitespace-nowrap ${
                           listingStatusFilter === st.id
                             ? "bg-white text-ink shadow-xs"
                             : "text-ink-muted hover:text-ink"
@@ -2250,8 +2252,9 @@ export function AdminDashboardClient({
                   Nu există anunțuri care să corespundă criteriilor selectate.
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-slate-200/90">
-                  <table className="w-full text-left border-collapse text-xs">
+                <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
+                  <div className="inline-block min-w-full align-middle rounded-xl border border-slate-200/90 overflow-hidden">
+                    <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-ink-muted font-mono uppercase text-[11px]">
                         <th className="py-3 px-3.5">Cod</th>
@@ -2416,7 +2419,8 @@ export function AdminDashboardClient({
                         );
                       })}
                     </tbody>
-                  </table>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>
@@ -2441,7 +2445,7 @@ export function AdminDashboardClient({
                       value={bookingSearch}
                       onChange={(e) => setBookingSearch(e.target.value)}
                       placeholder="Caută #REZ, obiect, chiriaș sau ofertant..."
-                      className="catalog-input pl-9 text-xs py-2"
+                      className="catalog-input pl-9 text-base sm:text-xs py-2"
                     />
                   </div>
 
@@ -2464,8 +2468,9 @@ export function AdminDashboardClient({
                     Nu există rezervări înregistrate conform filtrului curent.
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border border-slate-200/90">
-                    <table className="w-full text-left border-collapse text-xs">
+                  <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
+                    <div className="inline-block min-w-full align-middle rounded-xl border border-slate-200/90 overflow-hidden">
+                      <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="bg-slate-50 border-b border-slate-200 text-ink-muted font-mono uppercase text-[11px]">
                           <th className="py-3 px-3.5">Cod</th>
@@ -2630,7 +2635,8 @@ export function AdminDashboardClient({
                           );
                         })}
                       </tbody>
-                    </table>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2658,8 +2664,9 @@ export function AdminDashboardClient({
                     Nu există încă facturi fiscale emise în platformă.
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border border-slate-200/90">
-                    <table className="w-full text-left border-collapse text-xs">
+                  <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
+                    <div className="inline-block min-w-full align-middle rounded-xl border border-slate-200/90 overflow-hidden">
+                      <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="bg-slate-50 border-b border-slate-200 text-ink-muted font-mono uppercase text-[11px]">
                           <th className="py-3 px-3.5">Nr. Factură</th>
@@ -2724,7 +2731,8 @@ export function AdminDashboardClient({
                           );
                         })}
                       </tbody>
-                    </table>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2820,7 +2828,7 @@ export function AdminDashboardClient({
                                 }
                                 disabled={isRowBusy}
                                 placeholder="Notă internă de rezoluție (opțional)..."
-                                className="catalog-input text-xs py-2 sm:max-w-sm"
+                                className="catalog-input text-base sm:text-xs py-2 sm:max-w-sm"
                               />
 
                               <div className="flex flex-wrap items-center gap-2">
@@ -3064,7 +3072,7 @@ export function AdminDashboardClient({
                   <p className="text-xs text-amber-900/90 leading-relaxed">
                     Pentru a salva modificări persistente pe categorii și orașe,
                     rulează fișierul{" "}
-                    <code className="font-mono font-semibold bg-white/80 px-1.5 py-0.5 rounded border border-amber-200">
+                    <code className="font-mono font-semibold bg-white/80 px-1.5 py-0.5 rounded border border-amber-200 break-all">
                       supabase/migrations/010_dynamic_taxonomy.sql
                     </code>{" "}
                     în Supabase SQL Editor.
@@ -3077,7 +3085,7 @@ export function AdminDashboardClient({
                 {/* ============================================================
                     SECȚIUNEA A: CATEGORII PLATFORMĂ
                     ============================================================ */}
-                <section className="xl:col-span-7 space-y-4">
+                <section className="xl:col-span-7 space-y-4 min-w-0">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h2 className="font-display text-lg font-bold text-ink flex items-center gap-2">
@@ -3150,7 +3158,7 @@ export function AdminDashboardClient({
                             }
                           }}
                           placeholder="Ex: Auto & Remorci"
-                          className="catalog-input text-xs py-2 bg-white"
+                          className="catalog-input text-base sm:text-xs py-2 bg-white"
                         />
                       </div>
 
@@ -3173,7 +3181,7 @@ export function AdminDashboardClient({
                             setCatSlug(e.target.value.toLowerCase());
                           }}
                           placeholder="Ex: auto-remorci"
-                          className="catalog-input text-xs py-2 font-mono bg-white"
+                          className="catalog-input text-base sm:text-xs py-2 font-mono bg-white"
                         />
                       </div>
                     </div>
@@ -3193,7 +3201,7 @@ export function AdminDashboardClient({
                           value={catDescription}
                           onChange={(e) => setCatDescription(e.target.value)}
                           placeholder="Ex: Remorci auto, platforme, portbagaje plafon, suporți biciclete"
-                          className="catalog-input text-xs py-2 bg-white"
+                          className="catalog-input text-base sm:text-xs py-2 bg-white"
                         />
                       </div>
 
@@ -3210,7 +3218,7 @@ export function AdminDashboardClient({
                           value={catSortOrder}
                           onChange={(e) => setCatSortOrder(e.target.value)}
                           placeholder="90"
-                          className="catalog-input text-xs py-2 font-mono bg-white"
+                          className="catalog-input text-base sm:text-xs py-2 font-mono bg-white"
                         />
                       </div>
                     </div>
@@ -3458,7 +3466,7 @@ export function AdminDashboardClient({
                 {/* ============================================================
                     SECȚIUNEA B: ORAȘE DISPONIBILE
                     ============================================================ */}
-                <section className="xl:col-span-5 space-y-4">
+                <section className="xl:col-span-5 space-y-4 min-w-0">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h2 className="font-display text-lg font-bold text-ink flex items-center gap-2">
@@ -3525,7 +3533,7 @@ export function AdminDashboardClient({
                           value={cityName}
                           onChange={(e) => setCityName(e.target.value)}
                           placeholder="Ex: Alba Iulia"
-                          className="catalog-input text-xs py-2 bg-white"
+                          className="catalog-input text-base sm:text-xs py-2 bg-white"
                         />
                       </div>
 
@@ -3543,7 +3551,7 @@ export function AdminDashboardClient({
                           value={cityCounty}
                           onChange={(e) => setCityCounty(e.target.value)}
                           placeholder="Ex: Alba"
-                          className="catalog-input text-xs py-2 bg-white"
+                          className="catalog-input text-base sm:text-xs py-2 bg-white"
                         />
                       </div>
                     </div>
@@ -3562,7 +3570,7 @@ export function AdminDashboardClient({
                           value={citySortOrder}
                           onChange={(e) => setCitySortOrder(e.target.value)}
                           placeholder="90"
-                          className="catalog-input text-xs py-2 font-mono bg-white"
+                          className="catalog-input text-base sm:text-xs py-2 font-mono bg-white"
                         />
                       </div>
 
@@ -3763,7 +3771,7 @@ export function AdminDashboardClient({
                     value={auditSearch}
                     onChange={(e) => setAuditSearch(e.target.value)}
                     placeholder="Filtrează după acțiune, țintă sau detalii..."
-                    className="catalog-input pl-9 text-xs py-2"
+                    className="catalog-input pl-9 text-base sm:text-xs py-2"
                   />
                 </div>
                 <span className="font-mono text-[11px] text-ink-muted">
@@ -3778,8 +3786,9 @@ export function AdminDashboardClient({
                     : "Nicio înregistrare din jurnalul de audit nu corespunde căutării."}
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-slate-200/90">
-                  <table className="w-full text-left border-collapse text-xs">
+                <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
+                  <div className="inline-block min-w-full align-middle rounded-xl border border-slate-200/90 overflow-hidden">
+                    <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-ink-muted font-mono uppercase text-[11px]">
                         <th className="py-2.5 px-3">Data &amp; Ora</th>
@@ -3836,7 +3845,8 @@ export function AdminDashboardClient({
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>

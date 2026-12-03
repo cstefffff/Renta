@@ -177,7 +177,7 @@ export function ListingForm({
               id="status"
               name="status"
               defaultValue={initialListing?.status ?? "available"}
-              className="catalog-input font-mono text-xs"
+              className="catalog-input font-mono sm:text-xs"
             >
               <option value="available">DISPONIBIL (Activ)</option>
               <option value="unavailable">INDISPONIBIL (Pauză)</option>
@@ -239,7 +239,7 @@ export function ListingForm({
       </div>
 
       {/* 3. Tarifare & Garanție Returnabilă */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 border border-ink/20 bg-cream">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 border border-ink/20 bg-cream">
         <div className="space-y-1.5">
           <label
             htmlFor="price_per_day"
@@ -262,29 +262,10 @@ export function ListingForm({
 
         <div className="space-y-1.5">
           <label
-            htmlFor="price_per_hour"
-            className="block font-mono text-xs uppercase text-ink font-semibold"
-          >
-            5. Tarif / Oră (Opțional)
-          </label>
-          <input
-            id="price_per_hour"
-            name="price_per_hour"
-            type="number"
-            min={1}
-            step="1"
-            defaultValue={initialListing?.price_per_hour ?? ""}
-            placeholder="Ex: 15"
-            className="catalog-input"
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <label
             htmlFor="deposit_ron"
             className="block font-mono text-xs uppercase text-ink font-semibold"
           >
-            6. Garanție Returnabilă (RON)
+            5. Garanție Returnabilă (RON)
           </label>
           <input
             id="deposit_ron"
@@ -306,7 +287,7 @@ export function ListingForm({
             htmlFor="min_rental_days"
             className="block font-mono text-xs uppercase text-ink font-semibold"
           >
-            7. Durată Minimă Închiriere (Zile) *
+            6. Durată Minimă Închiriere (Zile) *
           </label>
           <input
             id="min_rental_days"
@@ -325,7 +306,7 @@ export function ListingForm({
             htmlFor="cancellation_policy"
             className="block font-mono text-xs uppercase text-ink font-semibold"
           >
-            8. Politică de Anulare *
+            7. Politică de Anulare *
           </label>
           <select
             id="cancellation_policy"
@@ -352,7 +333,7 @@ export function ListingForm({
           htmlFor="description"
           className="block font-mono text-xs uppercase text-ink font-semibold"
         >
-          9. Specificații Tehnice &amp; Condiții de Predare *
+          8. Specificații Tehnice &amp; Condiții de Predare *
         </label>
         <textarea
           id="description"
@@ -370,7 +351,7 @@ export function ListingForm({
       <div className="space-y-4 p-4 border border-ink/20 bg-cream">
         <div className="flex items-center justify-between border-b border-ink/15 pb-2">
           <span className="font-mono text-xs uppercase font-bold text-ink">
-            10. Fotografii Obiect (Maxim 4 imagini)
+            9. Fotografii Obiect (Maxim 4 imagini)
           </span>
           <span className="font-mono text-[11px] text-ink-muted">
             BUCKET: listing-images
@@ -384,7 +365,7 @@ export function ListingForm({
               Fotografii atașate în prezent (bifează imaginile pe care dorești
               să le elimini):
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
               {existingImages.map((img, idx) => {
                 const isMarked = removedImageIds.includes(img.id);
                 return (
@@ -405,7 +386,7 @@ export function ListingForm({
                     <button
                       type="button"
                       onClick={() => toggleRemoveImage(img.id)}
-                      className={`inline-flex items-center justify-center gap-1 w-full py-1 px-2 font-mono text-[10px] uppercase border transition-colors ${
+                      className={`inline-flex items-center justify-center gap-1 w-full min-h-[36px] sm:min-h-0 py-1 px-2 font-mono text-[10px] uppercase border transition-colors ${
                         isMarked
                           ? "bg-red-800 text-cream-light border-red-900"
                           : "bg-cream text-ink border-ink/30 hover:border-red-800"
@@ -480,12 +461,12 @@ export function ListingForm({
         </div>
       </div>
 
-      {/* Buton Submit */}
+      {/* Buton Submit — full-width și touch-friendly (`min-h-[44px]`) pe mobil */}
       <div className="pt-2 flex items-center justify-end gap-3">
         <button
           type="submit"
           disabled={loading}
-          className="catalog-btn-primary py-3 px-6"
+          className="catalog-btn-primary w-full sm:w-auto min-h-[44px] py-3 px-6"
         >
           {loading
             ? "Se salvează fișa în inventar..."

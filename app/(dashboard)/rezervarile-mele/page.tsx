@@ -1,6 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowRight, CalendarDays } from "lucide-react";
+import {
+  ArrowRight,
+  CalendarDays,
+  ChevronRight,
+  Compass,
+  Package,
+} from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import { getMyBookingsAction } from "@/app/actions/bookings";
@@ -102,5 +108,58 @@ export default async function RezervarileMelePage() {
       ? rawResult.outgoing
       : [];
 
-  return <BookingsDashboardClient incoming={incoming} outgoing={outgoing} />;
+  return (
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24 md:pb-12 space-y-4">
+      {/* Breadcrumb discret */}
+      <nav
+        aria-label="Breadcrumb"
+        className="flex items-center gap-1.5 text-xs font-medium text-ink-muted"
+      >
+        <Link href="/" className="hover:text-ochre transition-colors">
+          Acasă
+        </Link>
+        <ChevronRight
+          className="w-3.5 h-3.5 text-slate-400 shrink-0"
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
+        <span className="text-ink font-semibold">Rezervări</span>
+      </nav>
+
+      {/* Antet compact pe un singur rând */}
+      <header className="flex items-center justify-between gap-2">
+        <h1 className="font-display text-xl sm:text-2xl font-extrabold text-ink tracking-tight">
+          Rezervări
+        </h1>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <Link
+            href="/listarile-mele"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold text-ink transition-colors shadow-2xs"
+          >
+            <Package
+              className="w-3.5 h-3.5 text-ochre shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <span>Anunțurile mele</span>
+          </Link>
+
+          <Link
+            href="/catalog"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold text-ink transition-colors shadow-2xs"
+          >
+            <Compass
+              className="w-3.5 h-3.5 text-ochre shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <span>Catalog</span>
+          </Link>
+        </div>
+      </header>
+
+      <BookingsDashboardClient incoming={incoming} outgoing={outgoing} />
+    </div>
+  );
 }

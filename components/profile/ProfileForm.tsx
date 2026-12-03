@@ -387,7 +387,7 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
           <button
             type="button"
             onClick={handleStartEdit}
-            className="catalog-btn-secondary inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap"
+            className="catalog-btn-secondary w-full sm:w-auto min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap"
           >
             <Pencil
               className="w-4 h-4 text-ochre shrink-0"
@@ -520,7 +520,7 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
                   <button
                     type="submit"
                     disabled={otpBusy || !phoneInput.trim()}
-                    className="catalog-btn-primary shrink-0 whitespace-nowrap"
+                    className="catalog-btn-primary w-full sm:w-auto min-h-[44px] sm:min-h-0 shrink-0 whitespace-nowrap"
                   >
                     {otpBusy ? "Se trimite..." : "Trimite cod"}
                   </button>
@@ -565,7 +565,7 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
                     <button
                       type="submit"
                       disabled={otpBusy || otpCode.length < 6}
-                      className="catalog-btn-primary shrink-0 whitespace-nowrap"
+                      className="catalog-btn-primary w-full sm:w-auto min-h-[44px] sm:min-h-0 shrink-0 whitespace-nowrap"
                     >
                       {otpBusy ? "Se verifică..." : "Confirmă codul"}
                     </button>
@@ -701,7 +701,7 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
                     <button
                       type="submit"
                       disabled={anafBusy || !cuiInput.trim()}
-                      className="catalog-btn-primary shrink-0 whitespace-nowrap"
+                      className="catalog-btn-primary w-full sm:w-auto min-h-[44px] sm:min-h-0 shrink-0 whitespace-nowrap"
                     >
                       {anafBusy ? "Se verifică ANAF..." : "Verifică în ANAF"}
                     </button>
@@ -1007,19 +1007,19 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
         </p>
       </div>
 
-      <div className="pt-1 flex flex-wrap items-center justify-end gap-2.5">
+      <div className="pt-1 flex flex-col-reverse sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-end gap-2.5">
         <button
           type="button"
           onClick={handleCancelEdit}
           disabled={loading}
-          className="catalog-btn-secondary"
+          className="catalog-btn-secondary w-full sm:w-auto min-h-[44px] sm:min-h-0"
         >
           Anulează
         </button>
         <button
           type="submit"
           disabled={loading}
-          className="catalog-btn-primary inline-flex items-center gap-2"
+          className="catalog-btn-primary w-full sm:w-auto min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2"
         >
           <Save className="w-4 h-4 shrink-0" strokeWidth={1.8} aria-hidden="true" />
           <span>
