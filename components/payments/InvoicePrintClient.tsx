@@ -1,62 +1,33 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
-import { Check, Download, Printer } from "lucide-react";
-import type { EFacturaStatus, InvoiceRecord } from "@/lib/types/database";
+import {
+  ChevronRight,
+  FileCode2,
+  Printer,
+} from "lucide-react";
+import type { InvoiceRecord } from "@/lib/types/database";
 
 interface InvoicePrintClientProps {
   invoice: InvoiceRecord;
-  xmlPreview: string;
-}
-
-function getEFacturaBadge(status: EFacturaStatus) {
-  switch (status) {
-    case "accepted":
-      return {
-        label: "RO e-Factura: Acceptată ANAF",
-        className: "bg-emerald-50 text-emerald-700 border-emerald-200",
-      };
-    case "submitted":
-      return {
-        label: "RO e-Factura: Transmisă SPV",
-        className: "bg-sky-50 text-sky-700 border-sky-200",
-      };
-    case "pending_anaf":
-      return {
-        label: "RO e-Factura: Pregătită ANAF",
-        className: "bg-ochre-light text-ochre border-ochre/25",
-      };
-    case "rejected":
-      return {
-        label: "RO e-Factura: Respinsă",
-        className: "bg-rose-50 text-rose-700 border-rose-200",
-      };
-    default:
-      return {
-        label: "RO e-Factura: Neaplicabil (PF)",
-        className: "bg-slate-100 text-slate-600 border-slate-200",
-      };
-  }
+  xmlPreview?: string;
 }
 
 /**
- * Vizualizare & Imprimare Factură Fiscală A4 (`components/payments/InvoicePrintClient.tsx`).
+ * Vizualizare și imprimare Factură Fiscală A4 (`components/payments/InvoicePrintClient.tsx`).
  *
  * Explicație pentru dezvoltatori C / Java:
- * - Componentă Client (`"use client"`) deoarece folosește API-uri ale browserului:
- *   `window.print()` (pentru tipărire sau salvare directă ca PDF A4) și
- *   `Blob` + `URL.createObjectURL` (pentru descărcarea fișierului XML UBL 2.1
- *   compatibil ANAF RO e-Factura).
- * - Clasa Tailwind `print:hidden` ascunde automat bara de acțiuni și panoul de
- *   inspectare XML atunci când utilizatorul tipărește sau salvează documentul PDF.
+ * - Componentă Client (`"use client"`) deoarece accesează API-uri de browser:
+ *   `window.print()` (tipărire / export PDF A4) și `Blob` + `URL.createObjectURL`
+ *   (descărcare fișier XML pentru contabilitate / RO e-Factura).
+ * - Clasa Tailwind `print:hidden` ascunde automat breadcrumb-ul și butoanele
+ *   de acțiune atunci când utilizatorul tipărește sau salvează documentul ca PDF.
  */
 export function InvoicePrintClient({
   invoice,
   xmlPreview,
 }: InvoicePrintClientProps) {
-  const [showXml, setShowXml] = useState(false);
-  const eFacturaBadge = getEFacturaBadge(invoice.efactura_status);
+  const currency = invoice.currency || "RON";
 
   const issuedDateFormatted = new Date(invoice.issued_at).toLocaleDateString(
     "ro-RO",
@@ -67,11 +38,19 @@ export function InvoicePrintClient({
     }
   );
 
+  const bookingReference = invoice.booking_id.slice(0, 8).toUpperCase();
+  const subtotalFormatted = `${Number(invoice.subtotal_ron).toFixed(2)} ${currency}`;
+  const vatRateFormatted = `${Number(invoice.vat_rate).toFixed(0)}%`;
+  const vatAmountFormatted = `${Number(invoice.vat_amount_ron).toFixed(2)} ${currency}`;
+  const totalFormatted = `${Number(invoice.total_ron).toFixed(2)} ${currency}`;
+
   function handlePrintPdf() {
     window.print();
   }
 
   function handleDownloadXml() {
+    if (!xmlPreview) return;
+
     const blob = new Blob([xmlPreview], {
       type: "application/xml;charset=utf-8",
     });
@@ -88,257 +67,296 @@ export function InvoicePrintClient({
   }
 
   return (
-    <div className="space-y-6">
-      {/* Bara de acțiuni (ascunsă la imprimare / export PDF) */}
-      <div className="print:hidden flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href="/profil/plati" className="catalog-btn-secondary text-xs">
-            &larr; Înapoi la Plăți &amp; Facturi
+    <div className="space-y-4 print:space-y-0">
+      {/* Antet de pagină compact (ascuns la print / export PDF) */}
+      <div className="print:hidden space-y-3">
+        {/* Breadcrumb discret fără card exterior */}
+        <nav
+          aria-label="Breadcrumb"
+          className="flex items-center gap-1.5 text-xs font-medium text-ink-muted"
+        >
+          <Link href="/profil" className="hover:text-ochre transition-colors">
+            Profil
           </Link>
-          <span
-            className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold border ${eFacturaBadge.className}`}
+          <ChevronRight
+            className="w-3.5 h-3.5 text-slate-400 shrink-0"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+          <Link
+            href="/profil/plati"
+            className="hover:text-ochre transition-colors"
           >
-            {eFacturaBadge.label}
-          </span>
-        </div>
+            Plăți și încasări
+          </Link>
+          <ChevronRight
+            className="w-3.5 h-3.5 text-slate-400 shrink-0"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+          <span className="text-ink font-semibold">Factură</span>
+        </nav>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowXml((prev) => !prev)}
-            className="catalog-btn-secondary text-xs"
-          >
-            {showXml ? "Ascunde Preview XML" : "Previzualizează XML UBL"}
-          </button>
+        {/* Rând compact cu titlu și acțiuni */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="font-display text-xl sm:text-2xl font-extrabold text-ink tracking-tight">
+            Factură{" "}
+            <span className="text-ink-muted font-semibold tabular-nums">
+              {invoice.invoice_number}
+            </span>
+          </h1>
 
-          <button
-            type="button"
-            onClick={handleDownloadXml}
-            className="catalog-btn-secondary inline-flex items-center gap-1.5 text-xs"
-          >
-            <Download className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-            <span>Descarcă XML RO e-Factura</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {xmlPreview && (
+              <button
+                type="button"
+                onClick={handleDownloadXml}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-ink hover:bg-slate-50 hover:border-slate-300 transition-colors shadow-2xs cursor-pointer"
+              >
+                <FileCode2
+                  className="w-3.5 h-3.5 text-ink-muted shrink-0"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <span>Descarcă XML</span>
+              </button>
+            )}
 
-          <button
-            type="button"
-            onClick={handlePrintPdf}
-            className="catalog-btn-primary inline-flex items-center gap-1.5 text-xs"
-          >
-            <Printer className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-            <span>Tipărește / Salvează PDF</span>
-          </button>
+            <button
+              type="button"
+              onClick={handlePrintPdf}
+              className="inline-flex items-center gap-1.5 rounded-full bg-ochre px-4 py-2 text-xs font-semibold text-white hover:bg-ochre-hover transition-colors shadow-2xs cursor-pointer"
+            >
+              <Printer
+                className="w-3.5 h-3.5 shrink-0"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+              <span>Printează / PDF</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Foaie A4 curată pentru Factură Fiscală */}
-      <article className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-10 shadow-sm print:border-0 print:shadow-none print:rounded-none print:p-0 space-y-8">
-        {/* Antet Factură */}
-        <header className="flex flex-col sm:flex-row sm:items-start justify-between gap-6 border-b border-slate-200 pb-6">
-          <div className="space-y-1.5">
-            <div className="font-display text-2xl font-extrabold text-ink tracking-tight">
-              Rent<span className="text-ochre">A</span>{" "}
-              <span className="text-sm font-mono font-semibold text-ink-muted">
-                // FACTURĂ FISCALĂ
+      {/* Documentul de factură fiscală (optimizat mobil + print A4) */}
+      <article className="rounded-2xl bg-white border border-slate-200/80 shadow-sm p-5 sm:p-8 md:p-10 print:shadow-none print:border-0 print:rounded-none print:p-0 space-y-6 sm:space-y-8">
+        {/* Antet factură */}
+        <header className="flex flex-col sm:flex-row sm:items-start justify-between gap-5 border-b border-slate-200/80 pb-6">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="font-display text-2xl sm:text-3xl font-extrabold text-ink tracking-tight leading-none">
+                Rent<span className="text-ochre">A.</span>
+              </span>
+              <span className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200/70 px-2.5 py-0.5 text-[11px] font-semibold text-ink-muted">
+                Factură fiscală
               </span>
             </div>
-            <div className="text-sm font-bold text-ink">
-              {invoice.issuer_name}
-            </div>
-            <div className="font-mono text-xs text-ink-muted">
-              CUI / CIF Emitent: <strong className="text-ink">{invoice.issuer_cui}</strong>
-            </div>
-            <div className="text-xs text-ink-muted">
-              România &bull; Operator Platformă Marketplace RentA
+
+            <div className="space-y-0.5 pt-0.5">
+              <div className="text-sm font-semibold text-ink">
+                {invoice.issuer_name}
+              </div>
+              <div className="text-xs text-ink-muted tabular-nums">
+                CUI: <span className="font-medium text-ink">{invoice.issuer_cui}</span>
+              </div>
+              <div className="text-xs text-ink-muted">București, România</div>
             </div>
           </div>
 
-          <div className="sm:text-right space-y-1.5">
-            <div className="inline-flex items-center rounded-lg bg-slate-100 px-3 py-1.5 font-mono text-sm font-extrabold text-ink">
-              Seria &amp; Nr.: {invoice.invoice_number}
-            </div>
-            <div className="text-xs text-ink-muted">
-              Data emiterii:{" "}
-              <strong className="font-mono text-ink">
-                {issuedDateFormatted}
-              </strong>
-            </div>
-            <div className="text-xs text-ink-muted">
-              Monedă:{" "}
-              <strong className="font-mono text-ink">
-                {invoice.currency || "RON"}
-              </strong>{" "}
-              &bull; Provider:{" "}
-              <strong className="font-mono uppercase text-ink">
-                {invoice.provider}
-              </strong>
-            </div>
-            <div className="pt-1">
-              <span
-                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${eFacturaBadge.className}`}
-              >
-                {eFacturaBadge.label}
+          <div className="space-y-2 sm:min-w-[190px]">
+            <div className="flex flex-wrap sm:justify-end items-center gap-2">
+              <span className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200/80 px-3 py-1 text-xs sm:text-sm font-bold text-ink tabular-nums">
+                {invoice.invoice_number}
               </span>
+            </div>
+
+            <div className="space-y-0.5 text-xs text-ink-muted text-left">
+              <div className="flex items-center justify-between gap-4">
+                <span>Data emiterii:</span>
+                <span className="font-semibold text-ink tabular-nums">
+                  {issuedDateFormatted}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span>Monedă:</span>
+                <span className="font-semibold text-ink">{currency}</span>
+              </div>
             </div>
           </div>
         </header>
 
-        {/* Bloc Furnizor vs Client */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-1.5">
-            <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-              FURNIZOR (EMITENT)
+        {/* Carduri Furnizor & Beneficiar */}
+        <section className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="bg-slate-50/70 border border-slate-200/70 rounded-2xl p-4 space-y-1.5">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+              Furnizor
             </div>
             <div className="font-display text-sm font-bold text-ink">
               {invoice.issuer_name}
             </div>
-            <div className="text-xs text-ink-muted font-mono">
-              CUI: {invoice.issuer_cui}
+            <div className="text-xs text-ink-muted tabular-nums">
+              CUI: <span className="text-ink font-medium">{invoice.issuer_cui}</span>
             </div>
             <div className="text-xs text-ink-muted">
-              Sediu Social: București, România
+              Sediu social: București, România
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-1.5">
-            <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-              CLIENT (BENEFICIAR)
+          <div className="bg-slate-50/70 border border-slate-200/70 rounded-2xl p-4 space-y-1.5">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+              Beneficiar
             </div>
             <div className="font-display text-sm font-bold text-ink">
               {invoice.client_name}
             </div>
-            <div className="text-xs text-ink-muted font-mono">
+            <div className="text-xs text-ink-muted tabular-nums">
               CUI / CIF:{" "}
-              {invoice.client_cui ? invoice.client_cui : "Persoană Fizică (PF)"}
+              <span className="text-ink font-medium">
+                {invoice.client_cui || "Persoană fizică"}
+              </span>
             </div>
             <div className="text-xs text-ink-muted">
               Adresă: {invoice.client_address || "România"}
             </div>
-            <div className="text-[11px] font-mono text-ink-muted pt-1">
-              Referință Rezervare: #REZ-
-              {invoice.booking_id.slice(0, 8).toUpperCase()}
-            </div>
           </div>
         </section>
 
-        {/* Tabel linie de comision */}
-        <section className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs sm:text-sm">
-            <thead>
-              <tr className="border-y border-slate-200 bg-slate-50 font-mono text-[11px] uppercase text-ink-muted">
-                <th className="py-3 px-3">Nr.</th>
-                <th className="py-3 px-3">Denumire produs / serviciu</th>
-                <th className="py-3 px-3 text-center">U.M.</th>
-                <th className="py-3 px-3 text-right">Cant.</th>
-                <th className="py-3 px-3 text-right">Bază impozabilă</th>
-                <th className="py-3 px-3 text-right">Cotă TVA</th>
-                <th className="py-3 px-3 text-right">Valoare TVA</th>
-                <th className="py-3 px-3 text-right">Total</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              <tr>
-                <td className="py-4 px-3 font-mono text-ink-muted">1</td>
-                <td className="py-4 px-3">
-                  <div className="font-semibold text-ink">
-                    Comision intermediere platformă RentA (10%)
-                  </div>
-                  <div className="text-xs text-ink-muted mt-0.5 font-mono">
-                    Rezervare #REZ-
-                    {invoice.booking_id.slice(0, 8).toUpperCase()}
-                  </div>
-                </td>
-                <td className="py-4 px-3 text-center text-ink-muted">buc</td>
-                <td className="py-4 px-3 text-right font-mono">1</td>
-                <td className="py-4 px-3 text-right font-mono">
-                  {Number(invoice.subtotal_ron).toFixed(2)}{" "}
-                  {invoice.currency || "RON"}
-                </td>
-                <td className="py-4 px-3 text-right font-mono">
-                  {Number(invoice.vat_rate).toFixed(0)}%
-                </td>
-                <td className="py-4 px-3 text-right font-mono">
-                  {Number(invoice.vat_amount_ron).toFixed(2)}{" "}
-                  {invoice.currency || "RON"}
-                </td>
-                <td className="py-4 px-3 text-right font-mono font-bold text-ink">
-                  {Number(invoice.total_ron).toFixed(2)}{" "}
-                  {invoice.currency || "RON"}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        {/* Linii factură: card curat pe mobil + tabel fiscal pe ecrane medii/mari și la print A4 */}
+        <section aria-label="Detalii produse și servicii">
+          {/* Vizualizare compactă pe mobil (ascunsă la print și pe ecrane >= sm) */}
+          <div className="sm:hidden print:hidden rounded-2xl border border-slate-200/80 p-4 space-y-3">
+            <div className="space-y-0.5">
+              <div className="text-sm font-semibold text-ink">
+                Comision intermediere platformă RentA (10%)
+              </div>
+              <div className="text-xs text-ink-muted tabular-nums">
+                Rezervare {bookingReference} &middot; 1 buc
+              </div>
+            </div>
+
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-slate-100 pt-3 text-xs">
+              <div>
+                <dt className="text-ink-muted">Bază impozabilă</dt>
+                <dd className="font-semibold text-ink whitespace-nowrap tabular-nums mt-0.5">
+                  {subtotalFormatted}
+                </dd>
+              </div>
+              <div className="text-right">
+                <dt className="text-ink-muted">Cotă TVA</dt>
+                <dd className="font-semibold text-ink whitespace-nowrap tabular-nums mt-0.5">
+                  {vatRateFormatted}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-ink-muted">Valoare TVA</dt>
+                <dd className="font-semibold text-ink whitespace-nowrap tabular-nums mt-0.5">
+                  {vatAmountFormatted}
+                </dd>
+              </div>
+              <div className="text-right">
+                <dt className="text-ink-muted">Total</dt>
+                <dd className="font-bold text-ink whitespace-nowrap tabular-nums mt-0.5">
+                  {totalFormatted}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          {/* Tabel fiscal complet (vizibil pe >= sm și întotdeauna la print A4) */}
+          <div className="hidden sm:block print:block overflow-x-auto print:overflow-visible rounded-2xl border border-slate-200/80 print:rounded-xl">
+            <table className="w-full text-left border-collapse text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+                  <th className="py-3 px-3.5 whitespace-nowrap">Nr.</th>
+                  <th className="py-3 px-3.5">Denumire serviciu</th>
+                  <th className="py-3 px-3 text-center whitespace-nowrap">U.M.</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">Cant.</th>
+                  <th className="py-3 px-3.5 text-right whitespace-nowrap">
+                    Bază impozabilă
+                  </th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">
+                    Cotă TVA
+                  </th>
+                  <th className="py-3 px-3.5 text-right whitespace-nowrap">
+                    Valoare TVA
+                  </th>
+                  <th className="py-3 px-3.5 text-right whitespace-nowrap">
+                    Total
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                <tr>
+                  <td className="py-4 px-3.5 text-ink-muted whitespace-nowrap tabular-nums">
+                    1
+                  </td>
+                  <td className="py-4 px-3.5">
+                    <div className="font-semibold text-ink">
+                      Comision intermediere platformă RentA (10%)
+                    </div>
+                    <div className="text-xs text-ink-muted mt-0.5 tabular-nums">
+                      Rezervare {bookingReference}
+                    </div>
+                  </td>
+                  <td className="py-4 px-3 text-center text-ink-muted whitespace-nowrap">
+                    buc
+                  </td>
+                  <td className="py-4 px-3 text-right text-ink whitespace-nowrap tabular-nums">
+                    1
+                  </td>
+                  <td className="py-4 px-3.5 text-right text-ink whitespace-nowrap tabular-nums">
+                    {subtotalFormatted}
+                  </td>
+                  <td className="py-4 px-3 text-right text-ink-muted whitespace-nowrap tabular-nums">
+                    {vatRateFormatted}
+                  </td>
+                  <td className="py-4 px-3.5 text-right text-ink whitespace-nowrap tabular-nums">
+                    {vatAmountFormatted}
+                  </td>
+                  <td className="py-4 px-3.5 text-right font-bold text-ink whitespace-nowrap tabular-nums">
+                    {totalFormatted}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </section>
 
-        {/* Sumar Totaluri */}
+        {/* Bloc Totaluri */}
         <section className="flex justify-end">
-          <div className="w-full sm:w-80 rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2 text-sm">
-            <div className="flex items-center justify-between text-ink-muted">
+          <div className="w-full sm:w-80 rounded-2xl bg-slate-50/80 border border-slate-200/70 p-4 space-y-2.5 text-sm">
+            <div className="flex items-center justify-between gap-4 text-ink-muted">
               <span>Total fără TVA</span>
-              <span className="font-mono font-medium text-ink">
-                {Number(invoice.subtotal_ron).toFixed(2)}{" "}
-                {invoice.currency || "RON"}
+              <span className="font-medium text-ink whitespace-nowrap tabular-nums">
+                {subtotalFormatted}
               </span>
             </div>
-            <div className="flex items-center justify-between text-ink-muted">
-              <span>TVA ({Number(invoice.vat_rate).toFixed(0)}%)</span>
-              <span className="font-mono font-medium text-ink">
-                {Number(invoice.vat_amount_ron).toFixed(2)}{" "}
-                {invoice.currency || "RON"}
+
+            <div className="flex items-center justify-between gap-4 text-ink-muted">
+              <span>TVA ({vatRateFormatted})</span>
+              <span className="font-medium text-ink whitespace-nowrap tabular-nums">
+                {vatAmountFormatted}
               </span>
             </div>
-            <div className="border-t border-slate-200 pt-2 flex items-center justify-between font-bold text-base text-ink">
-              <span>TOTAL DE PLATĂ</span>
-              <span className="font-mono text-ochre">
-                {Number(invoice.total_ron).toFixed(2)}{" "}
-                {invoice.currency || "RON"}
-              </span>
-            </div>
-            <div className="flex items-start gap-1.5 text-[11px] text-emerald-700 font-medium pt-1">
-              <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" strokeWidth={1.8} aria-hidden="true" />
-              <span>
-                Achitat prin reținere automată din Escrow la finalizarea
-                închirierii.
+
+            <div className="border-t border-slate-200/80 pt-2.5 flex items-center justify-between gap-4 font-bold text-base text-ink">
+              <span>Total de plată</span>
+              <span className="text-ochre whitespace-nowrap tabular-nums">
+                {totalFormatted}
               </span>
             </div>
           </div>
         </section>
 
         {/* Mențiuni legale România */}
-        <footer className="border-t border-slate-200 pt-5 text-[11px] text-ink-muted space-y-1 leading-relaxed">
+        <footer className="border-t border-slate-200/80 pt-5 text-xs text-ink-muted leading-relaxed">
           <p>
             Document generat electronic prin platforma RentA. Factura este
             valabilă fără semnătură și ștampilă conform art. 319 alin. (29) din
             Legea nr. 227/2015 privind Codul Fiscal.
           </p>
-          <p className="font-mono">
-            Standard RO e-Factura: UBL 2.1 / CIUS-RO 1.0.1 &bull; ID Intern:{" "}
-            {invoice.id}
-          </p>
         </footer>
       </article>
-
-      {/* Previzualizare XML UBL 2.1 (ascunsă la imprimare) */}
-      {showXml && (
-        <section className="print:hidden bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-sm font-bold text-ink">
-              Preview XML UBL 2.1 (ANAF RO e-Factura — CIUS-RO 1.0.1)
-            </h2>
-            <button
-              type="button"
-              onClick={handleDownloadXml}
-              className="catalog-btn-secondary inline-flex items-center gap-1.5 text-xs"
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-              <span>Descarcă .xml</span>
-            </button>
-          </div>
-          <pre className="overflow-x-auto rounded-xl bg-slate-900 text-slate-100 p-4 text-[11px] font-mono leading-relaxed max-h-96">
-            <code>{xmlPreview}</code>
-          </pre>
-        </section>
-      )}
     </div>
   );
 }

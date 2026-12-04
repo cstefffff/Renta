@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+import {
+  ArrowRight,
+  CalendarDays,
+  ChevronRight,
+  Landmark,
+} from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -10,33 +17,47 @@ import { PayoutOnboardingPanel } from "@/components/payments/PayoutOnboardingPan
 
 export const dynamic = "force-dynamic";
 
+export const metadata: Metadata = {
+  title: "Plăți și încasări | RentA",
+  description:
+    "Administrează contul bancar pentru încasări, istoricul plăților protejate și facturile tale RentA.",
+};
+
 /**
- * Pagina de Plăți, Încasări & Stripe Connect (`/profil/plati`) — Async Server Component.
+ * Pagina de Plăți și încasări (`/profil/plati`) — Async Server Component.
  *
  * Explicație pentru dezvoltatori C / Java:
- * - Această pagină rulează exclusiv pe server (ca un Controller Spring Boot / SSR).
- * - Încarcă în paralel (`Promise.all`) contul de încasări al utilizatorului și
- *   istoricul tranzacțiilor Escrow, apoi pasează datele pre-încărcate către
- *   componenta interactivă `<PayoutOnboardingPanel />`.
+ * - Această pagină rulează exclusiv pe server (similar unui Controller SSR în Spring Boot).
+ * - Încarcă în paralel (`Promise.all`) contul bancar pentru încasări, istoricul
+ *   plăților și facturile emise, apoi transmite datele pre-încărcate ca `props`
+ *   către componenta interactivă `<PayoutOnboardingPanel />`.
  */
 export default async function ProfilPlatiPage() {
   if (!isSupabaseConfigured()) {
     return (
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-sm space-y-4">
-          <div className="font-mono text-xs text-ochre font-bold">
-            [CONFIGURARE NECESARĂ // #PAY-00]
-          </div>
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12 pb-24 md:pb-12">
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-6 sm:p-8 shadow-2xs space-y-4">
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-ochre-light text-ochre text-xs font-semibold">
+            Configurare necesară
+          </span>
           <h1 className="font-display text-2xl font-bold text-ink">
-            Conexiunea Supabase nu este activă
+            Conexiunea la baza de date nu este activă
           </h1>
-          <p className="text-sm text-ink-muted">
+          <p className="text-sm text-ink-muted leading-relaxed">
             Configurează cheile Supabase în{" "}
             <code className="font-mono">.env.local</code> pentru a accesa
-            panoul de Plăți &amp; Încasări.
+            secțiunea de plăți și încasări.
           </p>
-          <Link href="/status-db" className="catalog-btn-primary">
-            Mergi la Diagnostic DB &rarr;
+          <Link
+            href="/status-db"
+            className="catalog-btn-primary inline-flex items-center gap-2"
+          >
+            <span>Mergi la Status Bază de Date</span>
+            <ArrowRight
+              className="w-4 h-4 shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
           </Link>
         </div>
       </div>
@@ -50,24 +71,28 @@ export default async function ProfilPlatiPage() {
 
   if (!authData?.user) {
     return (
-      <div className="max-w-xl mx-auto px-4 sm:px-6 py-14">
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-sm space-y-4">
-          <div className="font-mono text-xs text-ochre font-bold">
-            [ACCES RESTRICȚIONAT // #PAY-401]
+      <div className="max-w-xl mx-auto px-4 sm:px-6 py-14 pb-24 md:pb-12">
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-6 sm:p-8 shadow-2xs space-y-4 text-center">
+          <div className="w-12 h-12 rounded-2xl bg-ochre-light text-ochre flex items-center justify-center mx-auto">
+            <Landmark
+              className="w-6 h-6"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
           </div>
           <h1 className="font-display text-2xl font-bold text-ink">
             Autentifică-te pentru a gestiona plățile
           </h1>
-          <p className="text-sm text-ink-muted">
-            Pentru a configura contul de încasări și a consulta istoricul
-            garanțiilor Escrow, autentifică-te în contul tău RentA.
+          <p className="text-sm text-ink-muted leading-relaxed">
+            Accesează contul tău RentA pentru a configura contul bancar de
+            încasări, a urmări plățile protejate și a descărca facturile.
           </p>
-          <div className="flex items-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <Link href="/login" className="catalog-btn-primary">
               Autentificare
             </Link>
             <Link href="/inregistrare" className="catalog-btn-secondary">
-              Creează Cont Nou
+              Creează cont nou
             </Link>
           </div>
         </div>
@@ -75,7 +100,7 @@ export default async function ProfilPlatiPage() {
     );
   }
 
-  // Încărcăm în paralel contul de încasări, tranzacțiile și facturile de comision SRL
+  // Încărcăm în paralel contul de încasări, istoricul plăților și facturile fiscale
   const [payoutResult, paymentsResult, invoicesResult] = await Promise.all([
     getMyPayoutAccountAction(),
     getPaymentsForMyBookingsAction(),
@@ -88,53 +113,43 @@ export default async function ProfilPlatiPage() {
   const invoicesMigrationMissing = Boolean(invoicesResult.migrationMissing);
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-10 space-y-6">
-      {/* Breadcrumb & Buton Înapoi */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <nav
-          aria-label="Breadcrumb"
-          className="flex items-center gap-2 text-xs font-medium text-ink-muted"
-        >
-          <Link href="/profil" className="hover:text-ochre transition-colors">
-            Profil
-          </Link>
-          <span aria-hidden="true" className="text-slate-400">
-            &rsaquo;
-          </span>
-          <span className="text-ink font-semibold">
-            Plăți &amp; Încasări (Stripe Connect)
-          </span>
-        </nav>
-
-        <Link href="/profil" className="catalog-btn-secondary text-xs">
-          &larr; Înapoi la Profil
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24 md:pb-12 space-y-4">
+      {/* Breadcrumb discret */}
+      <nav
+        aria-label="Breadcrumb"
+        className="flex items-center gap-1.5 text-xs font-medium text-ink-muted"
+      >
+        <Link href="/profil" className="hover:text-ochre transition-colors">
+          Profil
         </Link>
-      </div>
+        <ChevronRight
+          className="w-3.5 h-3.5 text-slate-400 shrink-0"
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
+        <span className="text-ink font-semibold">Plăți și încasări</span>
+      </nav>
 
-      {/* Antet Pagină */}
-      <div className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <span className="font-mono text-xs font-bold uppercase text-ochre">
-            PLĂȚI, ÎNCASĂRI &amp; ESCROW // #PAY-CONNECT
-          </span>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-ink">
-            Plăți &amp; Încasări (Stripe Connect)
-          </h1>
-          <p className="text-sm text-ink-muted">
-            Administrează contul bancar pentru încasările de proprietar și
-            urmărește garanțiile protejate în sistemul Escrow RentA.
-          </p>
-        </div>
+      {/* Antet compact pe un singur rând */}
+      <header className="flex items-center justify-between gap-3">
+        <h1 className="font-display text-xl sm:text-2xl font-extrabold text-ink tracking-tight">
+          Plăți și încasări
+        </h1>
 
         <Link
           href="/rezervarile-mele"
-          className="catalog-btn-secondary shrink-0 whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink hover:bg-slate-50 hover:border-slate-300 transition-colors shadow-2xs shrink-0"
         >
-          Vezi Rezervările Mele &rarr;
+          <CalendarDays
+            className="w-3.5 h-3.5 text-ochre shrink-0"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+          <span>Rezervări</span>
         </Link>
-      </div>
+      </header>
 
-      {/* Panou Interactiv Onboarding, Registru Escrow & Facturi Comision SRL */}
+      {/* Panou interactiv: KPI-uri, Cont bancar, Istoric plăți și Facturi */}
       <PayoutOnboardingPanel
         mode={payoutResult.mode}
         initialAccount={payoutResult.account}

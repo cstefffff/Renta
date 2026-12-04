@@ -383,6 +383,269 @@ export async function startPayoutOnboardingAction(
 }
 
 /**
+ * 2B. ACTUALIZARE CONT BANCAR DE ÎNCASĂRI (`updatePayoutAccountAction`)
+ *
+ * Explicație pentru dezvoltatori C / Java:
+ * - Analog cu o metodă `updateBankAccount(String ibanInput)` într-un `PayoutService`.
+ * - Verifică mai întâi sesiunea curentă pe server (nu primim `userId` din client)
+ *   și existența unui cont deja configurat în `public.payout_accounts`.
+ * - Dacă procesatorul live este configurat și contul are un ID real extern
+ *   (nu unul local `acct_sandbox_...`), generează un link securizat către portalul
+ *   extern de administrare (sau fallback către fluxul de configurare).
+ * - Altfel (mod standard / local), curăță și validează IBAN-ul primit, păstrează
+ *   doar ultimele 4 caractere (`iban_last4`) și actualizează rândul din baza de date.
+ */
+export async function updatePayoutAccountAction(
+  ibanInput?: string
+): Promise<
+  ActionResponse<{
+    portalUrl?: string;
+    account?: PayoutAccount;
+    mode: PaymentMode;
+  }>
+> {
+  const { isConfigured } = getSupabaseEnv();
+  if (!isConfigured) {
+    return errorResponse(
+      "Serviciul de plăți nu este disponibil momentan. Reîncearcă în câteva momente."
+    );
+  }
+
+  const supabase = await createClient();
+  if (!supabase) {
+    return errorResponse(
+      "Nu am putut stabili conexiunea pentru actualizarea contului bancar."
+    );
+  }
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return errorResponse(
+      "Trebuie să fii autentificat pentru a modifica contul bancar de încasări."
+    );
+  }
+
+  // Verificăm existența contului de încasări pentru utilizatorul curent
+  const { data: existingRow, error: fetchError } = await supabase
+    .from("payout_accounts")
+    .select("*")
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (fetchError) {
+    if (isMissingTableError(fetchError)) {
+      return errorResponse(MIGRATION_MISSING_MESSAGE);
+    }
+    return errorResponse(
+      "Nu am putut verifica datele contului bancar. Te rugăm să reîncerci."
+    );
+  }
+
+  if (!existingRow) {
+    return errorResponse(
+      "Nu ai încă un cont bancar configurat pentru încasări."
+    );
+  }
+
+  const mode = getStripeMode();
+  const stripe = getStripeClient();
+  const existingStripeAccountId = existingRow.stripe_account_id
+    ? String(existingRow.stripe_account_id)
+    : null;
+  const hasLiveExternalAccount = Boolean(
+    existingStripeAccountId &&
+      !existingStripeAccountId.startsWith("acct_sandbox_")
+  );
+
+  // === CAZUL A: PROCESATOR LIVE CONFIGURAT + CONT REAL ===
+  if (isStripeConfigured() && stripe && hasLiveExternalAccount && existingStripeAccountId) {
+    try {
+      const loginLink = await stripe.accounts.createLoginLink(
+        existingStripeAccountId
+      );
+
+      return successResponse(
+        "Link-ul securizat pentru actualizarea datelor bancare a fost generat.",
+        {
+          portalUrl: loginLink.url,
+          account: normalizePayoutAccountRow(existingRow),
+          mode: "stripe",
+        }
+      );
+    } catch {
+      // Fallback: dacă contul nu a finalizat complet verificarea inițială,
+      // generăm un link de tip account_onboarding pentru actualizarea datelor.
+      try {
+        const siteUrl = getSiteUrl();
+        const accountLink = await stripe.accountLinks.create({
+          account: existingStripeAccountId,
+          return_url: `${siteUrl}/profil/plati?onboarding=return`,
+          refresh_url: `${siteUrl}/profil/plati?onboarding=refresh`,
+          type: "account_onboarding",
+        });
+
+        return successResponse(
+          "Link-ul securizat pentru actualizarea datelor bancare a fost generat.",
+          {
+            portalUrl: accountLink.url,
+            account: normalizePayoutAccountRow(existingRow),
+            mode: "stripe",
+          }
+        );
+      } catch {
+        return errorResponse(
+          "Nu am putut deschide panoul securizat pentru actualizarea contului bancar. Te rugăm să reîncerci."
+        );
+      }
+    }
+  }
+
+  // === CAZUL B: MOD STANDARD / LOCAL (VALIDARE IBAN ȘI ACTUALIZARE DB) ===
+  const cleanedIban = (ibanInput ?? "")
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .toUpperCase();
+
+  if (cleanedIban.length < 4) {
+    return errorResponse(
+      "Introdu un IBAN valid sau cel puțin ultimele 4 caractere ale contului bancar."
+    );
+  }
+
+  const ibanLast4 = cleanedIban.slice(-4);
+
+  const { data: updatedRow, error: updateError } = await supabase
+    .from("payout_accounts")
+    .update({
+      iban_last4: ibanLast4,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("user_id", user.id)
+    .select("*")
+    .single();
+
+  if (updateError || !updatedRow) {
+    if (isMissingTableError(updateError)) {
+      return errorResponse(MIGRATION_MISSING_MESSAGE);
+    }
+    return errorResponse(
+      "Nu am putut actualiza contul bancar. Te rugăm să reîncerci."
+    );
+  }
+
+  revalidatePath("/profil/plati");
+  revalidatePath("/profil");
+
+  return successResponse("Contul bancar pentru încasări a fost actualizat.", {
+    account: normalizePayoutAccountRow(updatedRow),
+    mode,
+  });
+}
+
+/**
+ * 2C. ELIMINARE CONT BANCAR DE ÎNCASĂRI (`removePayoutAccountAction`)
+ *
+ * Explicație pentru dezvoltatori C / Java:
+ * - Analog cu o dezactivare logică (`soft reset`) a profilului bancar:
+ *   nu ștergem istoricul intern al contului, ci resetăm starea de încasare
+ *   la `not_started` și ștergem `iban_last4`.
+ * - Protecție de business (guard clause ca în Java): înainte de resetare,
+ *   verificăm dacă proprietarul are încasări în curs (`paid` sau `authorized`)
+ *   în tabelul `public.payments`. Dacă da, blocăm operațiunea pentru a nu
+ *   lăsa plăți active fără destinație.
+ */
+export async function removePayoutAccountAction(): Promise<
+  ActionResponse<{
+    account: PayoutAccount;
+  }>
+> {
+  const { isConfigured } = getSupabaseEnv();
+  if (!isConfigured) {
+    return errorResponse(
+      "Serviciul de plăți nu este disponibil momentan. Reîncearcă în câteva momente."
+    );
+  }
+
+  const supabase = await createClient();
+  if (!supabase) {
+    return errorResponse(
+      "Nu am putut stabili conexiunea pentru eliminarea contului bancar."
+    );
+  }
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return errorResponse(
+      "Trebuie să fii autentificat pentru a elimina contul bancar."
+    );
+  }
+
+  // Protecție de business: nu permitem eliminarea dacă există plăți active ca proprietar
+  const { count: activePaymentsCount, error: paymentsError } = await supabase
+    .from("payments")
+    .select("id", { count: "exact", head: true })
+    .eq("owner_id", user.id)
+    .in("payment_status", ["paid", "authorized"]);
+
+  if (paymentsError) {
+    if (isMissingTableError(paymentsError)) {
+      return errorResponse(MIGRATION_MISSING_MESSAGE);
+    }
+    return errorResponse(
+      "Nu am putut verifica încasările în curs. Te rugăm să reîncerci."
+    );
+  }
+
+  if ((activePaymentsCount ?? 0) > 0) {
+    return errorResponse(
+      "Nu poți elimina contul bancar cât timp ai încasări în curs de procesare."
+    );
+  }
+
+  // Resetăm starea contului bancar al utilizatorului curent
+  const { data: updatedRow, error: updateError } = await supabase
+    .from("payout_accounts")
+    .update({
+      onboarding_status: "not_started",
+      iban_last4: null,
+      payouts_enabled: false,
+      charges_enabled: false,
+      details_submitted: false,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("user_id", user.id)
+    .select("*")
+    .maybeSingle();
+
+  if (updateError) {
+    if (isMissingTableError(updateError)) {
+      return errorResponse(MIGRATION_MISSING_MESSAGE);
+    }
+    return errorResponse(
+      "Nu am putut elimina contul bancar. Te rugăm să reîncerci."
+    );
+  }
+
+  if (!updatedRow) {
+    return errorResponse("Nu ai un cont bancar configurat de eliminat.");
+  }
+
+  revalidatePath("/profil/plati");
+  revalidatePath("/profil");
+
+  return successResponse("Contul bancar a fost eliminat.", {
+    account: normalizePayoutAccountRow(updatedRow),
+  });
+}
+
+/**
  * 3. LISTARE PLĂȚI PENTRU REZERVĂRILE UTILIZATORULUI (`getPaymentsForMyBookingsAction`)
  *
  * Returnează toate înregistrările din `public.payments` unde utilizatorul este
