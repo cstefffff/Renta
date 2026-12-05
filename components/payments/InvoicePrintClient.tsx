@@ -11,6 +11,8 @@ import type { InvoiceRecord } from "@/lib/types/database";
 interface InvoicePrintClientProps {
   invoice: InvoiceRecord;
   xmlPreview?: string;
+  /** Adresa sediului social al emitentului din `platform_settings` (fallback „București, România”). */
+  issuerAddress?: string;
 }
 
 /**
@@ -26,8 +28,10 @@ interface InvoicePrintClientProps {
 export function InvoicePrintClient({
   invoice,
   xmlPreview,
+  issuerAddress,
 }: InvoicePrintClientProps) {
   const currency = invoice.currency || "RON";
+  const resolvedIssuerAddress = issuerAddress?.trim() || "București, România";
 
   const issuedDateFormatted = new Date(invoice.issued_at).toLocaleDateString(
     "ro-RO",
@@ -159,7 +163,9 @@ export function InvoicePrintClient({
               <div className="text-xs text-ink-muted tabular-nums">
                 CUI: <span className="font-medium text-ink">{invoice.issuer_cui}</span>
               </div>
-              <div className="text-xs text-ink-muted">București, România</div>
+              <div className="text-xs text-ink-muted">
+                {resolvedIssuerAddress}
+              </div>
             </div>
           </div>
 
@@ -198,7 +204,7 @@ export function InvoicePrintClient({
               CUI: <span className="text-ink font-medium">{invoice.issuer_cui}</span>
             </div>
             <div className="text-xs text-ink-muted">
-              Sediu social: București, România
+              Sediu social: {resolvedIssuerAddress}
             </div>
           </div>
 
@@ -227,7 +233,7 @@ export function InvoicePrintClient({
           <div className="sm:hidden print:hidden rounded-2xl border border-slate-200/80 p-4 space-y-3">
             <div className="space-y-0.5">
               <div className="text-sm font-semibold text-ink">
-                Comision intermediere platformă RentA (10%)
+                Comision intermediere platformă RentA
               </div>
               <div className="text-xs text-ink-muted tabular-nums">
                 Rezervare {bookingReference} &middot; 1 buc
@@ -292,7 +298,7 @@ export function InvoicePrintClient({
                   </td>
                   <td className="py-4 px-3.5">
                     <div className="font-semibold text-ink">
-                      Comision intermediere platformă RentA (10%)
+                      Comision intermediere platformă RentA
                     </div>
                     <div className="text-xs text-ink-muted mt-0.5 tabular-nums">
                       Rezervare {bookingReference}

@@ -18,6 +18,10 @@ import {
 import { getListingReviewsAction } from "@/app/actions/reviews";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
+import {
+  getEffectiveCommissionRateForCategory,
+  getPlatformSettings,
+} from "@/lib/platform/settings";
 import { getCategoryLabel } from "@/lib/constants/categories";
 import { BookingWidget } from "@/components/bookings/BookingWidget";
 import { MobileStickyBookingBar } from "@/components/bookings/MobileStickyBookingBar";
@@ -104,12 +108,24 @@ export default async function ObjectDetailPage({
     );
   }
 
-  // Încărcăm în paralel recenziile, intervalele indisponibile și sesiunea utilizatorului curent
-  const [reviewsData, unavailableRanges, supabase] = await Promise.all([
+  // Încărcăm în paralel recenziile, intervalele indisponibile, sesiunea,
+  // rata efectivă de comision pentru categorie și setările globale ale platformei
+  const [
+    reviewsData,
+    unavailableRanges,
+    supabase,
+    commissionRatePct,
+    platformSettings,
+  ] = await Promise.all([
     getListingReviewsAction(listing.id),
     getUnavailableDateRangesAction(listing.id),
     isSupabaseConfigured() ? createClient() : Promise.resolve(null),
+    getEffectiveCommissionRateForCategory(listing.category),
+    getPlatformSettings(),
   ]);
+
+  const bookingsBlocked =
+    platformSettings.maintenance_mode || platformSettings.block_new_bookings;
 
   let currentUserId: string | null = null;
   if (supabase) {
@@ -435,6 +451,7 @@ export default async function ObjectDetailPage({
         >
           <BookingWidget
             listingId={listing.id}
+            categorySlug={listing.category}
             pricePerDay={Number(listing.price_per_day)}
             depositRon={depositRon}
             minRentalDays={minDays}
@@ -443,6 +460,8 @@ export default async function ObjectDetailPage({
             isOwner={isOwner}
             isLoggedIn={isLoggedIn}
             isAvailable={isAvailable}
+            commissionRatePct={commissionRatePct}
+            bookingsBlocked={bookingsBlocked}
           />
         </div>
 

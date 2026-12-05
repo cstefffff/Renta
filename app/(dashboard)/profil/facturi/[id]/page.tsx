@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowLeft, ArrowRight, FileX2, Lock } from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
+import { getPlatformSettings } from "@/lib/platform/settings";
 import { getInvoiceByIdAction } from "@/app/actions/legal";
 import { generateEFacturaXmlPreview } from "@/lib/invoicing/provider";
 import { InvoicePrintClient } from "@/components/payments/InvoicePrintClient";
@@ -104,7 +105,10 @@ export default async function InvoiceDetailPage({
 
   const { id } = await params;
   const decodedId = decodeURIComponent(id);
-  const invoice = await getInvoiceByIdAction(decodedId);
+  const [invoice, platformSettings] = await Promise.all([
+    getInvoiceByIdAction(decodedId),
+    getPlatformSettings(),
+  ]);
 
   if (!invoice) {
     return (
@@ -141,11 +145,17 @@ export default async function InvoiceDetailPage({
     );
   }
 
-  const xmlPreview = generateEFacturaXmlPreview(invoice);
+  const xmlPreview = generateEFacturaXmlPreview(invoice, {
+    issuerAddress: platformSettings.issuer_address,
+  });
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24 md:pb-12 print:p-0 print:pb-0 print:max-w-none">
-      <InvoicePrintClient invoice={invoice} xmlPreview={xmlPreview} />
+      <InvoicePrintClient
+        invoice={invoice}
+        xmlPreview={xmlPreview}
+        issuerAddress={platformSettings.issuer_address}
+      />
     </div>
   );
 }

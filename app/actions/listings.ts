@@ -9,6 +9,10 @@ import {
   buildCreateListingSchema,
   buildUpdateListingSchema,
 } from "@/lib/validations/listings";
+import {
+  assertAccountActiveForWrite,
+  getPlatformSettings,
+} from "@/lib/platform/settings";
 import { getActiveCategorySlugs } from "@/lib/taxonomy/server";
 import { getCategoryLabel } from "@/lib/constants/categories";
 import { scoreListingSearchMatch } from "@/lib/utils/smart-search";
@@ -44,11 +48,65 @@ export type { CatalogFilters };
  *   (`status = 'archived'`), păstrând integritatea contabilă a rezervărilor.
  */
 
-const MAX_IMAGES_PER_LISTING = 8;
 const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+const FEATURED_SEARCH_SCORE_BONUS = 15;
 
 const PUBLIC_OWNER_SELECT =
   "id, display_name, account_type, city, bio, avatar_url, phone_verified, kyb_verified, rating_avg, rating_count";
+
+/**
+ * Verifică din `public.profile_private` dacă utilizatorul autentificat are rol de administrator.
+ */
+async function isUserAdmin(
+  supabase: NonNullable<Awaited<ReturnType<typeof createClient>>>,
+  userId: string
+): Promise<boolean> {
+  const { data } = await supabase
+    .from("profile_private")
+    .select("role")
+    .eq("id", userId)
+    .maybeSingle();
+
+  return data?.role === "admin";
+}
+
+/**
+ * Evaluează dacă un anunț are promovarea (`is_featured`) activă în prezent
+ * (fără dată de expirare sau cu `featured_until` în viitor).
+ */
+function isListingCurrentlyFeatured(
+  listing: Pick<Listing, "is_featured" | "featured_until">
+): boolean {
+  if (!listing.is_featured) {
+    return false;
+  }
+  if (!listing.featured_until) {
+    return true;
+  }
+  const until = new Date(listing.featured_until);
+  if (Number.isNaN(until.getTime())) {
+    return true;
+  }
+  return until.getTime() > Date.now();
+}
+
+/**
+ * Detectează erorile PostgreSQL / PostgREST (`42703` / `PGRST204`) atunci când
+ * coloanele `is_featured` / `featured_until` din Migrația 011 nu există încă.
+ */
+function isMissingFeaturedColumnError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = error.code ?? "";
+  const msg = (error.message ?? "").toLowerCase();
+  return (
+    code === "42703" ||
+    code === "PGRST204" ||
+    msg.includes("is_featured") ||
+    msg.includes("featured_until")
+  );
+}
 
 function errorResponse<T = unknown>(
   message: string,
@@ -166,6 +224,8 @@ function mapRowToListingWithDetails(row: any): ListingWithDetails {
     rating_count: ratingCount,
     city: row.city,
     status: row.status,
+    is_featured: Boolean(row.is_featured ?? false),
+    featured_until: row.featured_until ? String(row.featured_until) : null,
     created_at: row.created_at,
     updated_at: row.updated_at,
     owner: ownerFallback,
@@ -202,6 +262,15 @@ export async function createListingAction(
   if (authError || !user) {
     return errorResponse(
       "Trebuie să fii autentificat pentru a publica un obiect în catalog."
+    );
+  }
+
+  // Gardă de securitate Faza 18: conturile suspendate/banate nu pot publica anunțuri noi
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate publica anunțuri noi."
     );
   }
 
@@ -264,8 +333,13 @@ export async function createListingAction(
   ).trim();
   const externalImageUrl = String(formData.get("image_url") ?? "").trim();
 
-  const activeCategorySlugs = await getActiveCategorySlugs();
-  const parsed = buildCreateListingSchema(activeCategorySlugs).safeParse({
+  const [activeCategorySlugs, settings] = await Promise.all([
+    getActiveCategorySlugs(),
+    getPlatformSettings(),
+  ]);
+  const parsed = buildCreateListingSchema(activeCategorySlugs, {
+    maxDepositRon: settings.max_deposit_ron,
+  }).safeParse({
     title: rawTitle,
     description: rawDescription,
     category: rawCategory,
@@ -300,7 +374,15 @@ export async function createListingAction(
     cancellation_policy: cancellationPolicy,
   } = parsed.data;
 
-  // Validăm fișierele foto
+  // Verificare explicită a plafonului de garanție configurat în `platform_settings`
+  if (depositRon > settings.max_deposit_ron) {
+    return errorResponse(
+      `Garanția returnabilă (${depositRon} RON) depășește plafonul maxim permis pe platformă (${settings.max_deposit_ron.toLocaleString("ro-RO")} RON).`
+    );
+  }
+
+  // Validăm fișierele foto folosind limita globală `settings.max_images_per_listing`
+  const maxImagesPerListing = settings.max_images_per_listing;
   const rawFiles = formData.getAll("images");
   const validFiles: File[] = [];
 
@@ -315,7 +397,7 @@ export async function createListingAction(
     }
   }
 
-  const filesToUpload = validFiles.slice(0, MAX_IMAGES_PER_LISTING);
+  const filesToUpload = validFiles.slice(0, maxImagesPerListing);
 
   const { data: createdListing, error: insertError } = await supabase
     .from("listings")
@@ -439,16 +521,30 @@ export async function updateListingAction(
     return errorResponse("ID-ul anunțului lipsește.");
   }
 
-  const { data: existingListing } = await supabase
-    .from("listings")
-    .select("id, owner_id, catalog_code")
-    .eq("id", listingId)
-    .maybeSingle();
+  const [{ data: existingListing }, isAdmin] = await Promise.all([
+    supabase
+      .from("listings")
+      .select("id, owner_id, catalog_code")
+      .eq("id", listingId)
+      .maybeSingle(),
+    isUserAdmin(supabase, user.id),
+  ]);
 
-  if (!existingListing || existingListing.owner_id !== user.id) {
+  if (!existingListing || (existingListing.owner_id !== user.id && !isAdmin)) {
     return errorResponse(
       "Nu ai permisiunea de a edita acest obiect din catalog."
     );
+  }
+
+  // Utilizatorii obișnuiți (non-admin) nu pot modifica anunțuri cât timp contul e suspendat
+  if (!isAdmin) {
+    const writeGuard = await assertAccountActiveForWrite(user.id);
+    if (!writeGuard.allowed) {
+      return errorResponse(
+        writeGuard.error ??
+          "Contul tău este suspendat și nu poate modifica anunțuri."
+      );
+    }
   }
 
   const rawTitle = String(formData.get("title") ?? "").trim();
@@ -470,8 +566,13 @@ export async function updateListingAction(
   ).trim();
   const rawStatus = String(formData.get("status") ?? "").trim();
 
-  const activeCategorySlugs = await getActiveCategorySlugs();
-  const parsed = buildUpdateListingSchema(activeCategorySlugs).safeParse({
+  const [activeCategorySlugs, settings] = await Promise.all([
+    getActiveCategorySlugs(),
+    getPlatformSettings(),
+  ]);
+  const parsed = buildUpdateListingSchema(activeCategorySlugs, {
+    maxDepositRon: settings.max_deposit_ron,
+  }).safeParse({
     title: rawTitle,
     description: rawDescription,
     category: rawCategory,
@@ -513,6 +614,12 @@ export async function updateListingAction(
     status,
   } = parsed.data;
 
+  if (depositRon > settings.max_deposit_ron) {
+    return errorResponse(
+      `Garanția returnabilă (${depositRon} RON) depășește plafonul maxim permis pe platformă (${settings.max_deposit_ron.toLocaleString("ro-RO")} RON).`
+    );
+  }
+
   const updatePayload: Record<string, unknown> = {
     title,
     description,
@@ -533,11 +640,17 @@ export async function updateListingAction(
     updatePayload.status = status;
   }
 
-  const { data: updatedListing, error: updateErr } = await supabase
+  let updateQuery = supabase
     .from("listings")
     .update(updatePayload)
-    .eq("id", listingId)
-    .eq("owner_id", user.id)
+    .eq("id", listingId);
+
+  // Pentru proprietari obișnuiți filtrăm explicit și după `owner_id`; administratorii pot edita orice anunț (RLS `listings_update_admin`).
+  if (!isAdmin) {
+    updateQuery = updateQuery.eq("owner_id", user.id);
+  }
+
+  const { data: updatedListing, error: updateErr } = await updateQuery
     .select("*")
     .single();
 
@@ -579,7 +692,7 @@ export async function updateListingAction(
     }
   }
 
-  // 2. Verificăm câte imagini mai are obiectul și încărcăm eventuale imagini noi (până la max 8 total)
+  // 2. Verificăm câte imagini mai are obiectul și încărcăm eventuale imagini noi (până la limita din `platform_settings`)
   const { data: remainingImages } = await supabase
     .from("listing_images")
     .select("id, display_order")
@@ -593,7 +706,10 @@ export async function updateListingAction(
       : -1;
 
   let nextDisplayOrder = maxOrder + 1;
-  const slotsAvailable = Math.max(0, MAX_IMAGES_PER_LISTING - currentCount);
+  const slotsAvailable = Math.max(
+    0,
+    settings.max_images_per_listing - currentCount
+  );
 
   if (slotsAvailable > 0) {
     const rawFiles = formData.getAll("images");
@@ -618,10 +734,12 @@ export async function updateListingAction(
       display_order: number;
     }[] = [];
 
+    const storageOwnerPrefix = String(existingListing.owner_id || user.id);
+
     for (let i = 0; i < filesToUpload.length; i++) {
       const file = filesToUpload[i];
       const safeName = sanitizeFileName(file.name || `foto-${i + 1}.jpg`);
-      const storagePath = `${user.id}/${listingId}/${Date.now()}-${i}-${safeName}`;
+      const storagePath = `${storageOwnerPrefix}/${listingId}/${Date.now()}-${i}-${safeName}`;
 
       const { error: uploadError } = await supabase.storage
         .from("listing-images")
@@ -669,6 +787,7 @@ export async function updateListingAction(
   revalidatePath("/listarile-mele");
   revalidatePath("/catalog");
   revalidatePath(`/obiect/${listingId}`);
+  revalidatePath("/admin");
   revalidatePath("/");
 
   return successResponse(
@@ -732,6 +851,7 @@ export async function toggleListingStatusAction(
   revalidatePath("/listarile-mele");
   revalidatePath("/catalog");
   revalidatePath(`/obiect/${listingId}`);
+  revalidatePath("/admin");
   revalidatePath("/");
 
   const messages: Record<"available" | "unavailable" | "archived", string> = {
@@ -776,30 +896,61 @@ export async function deleteListingAction(
     return errorResponse("ID-ul listării lipsește.");
   }
 
+  // Verificăm dreptul de acces: proprietarul anunțului SAU administratorul platformei
+  const [{ data: existingListing }, isAdmin] = await Promise.all([
+    supabase
+      .from("listings")
+      .select("id, owner_id")
+      .eq("id", listingId)
+      .maybeSingle(),
+    isUserAdmin(supabase, user.id),
+  ]);
+
+  if (!existingListing || (existingListing.owner_id !== user.id && !isAdmin)) {
+    return errorResponse(
+      "Nu ai permisiunea de a șterge acest obiect din catalog."
+    );
+  }
+
+  if (!isAdmin) {
+    const writeGuard = await assertAccountActiveForWrite(user.id);
+    if (!writeGuard.allowed) {
+      return errorResponse(
+        writeGuard.error ??
+          "Contul tău este suspendat și nu poate șterge anunțuri."
+      );
+    }
+  }
+
   // Încercăm mai întâi ștergerea rândului din `public.listings`
   const { data: existingImages } = await supabase
     .from("listing_images")
     .select("storage_path")
     .eq("listing_id", listingId);
 
-  const { error } = await supabase
-    .from("listings")
-    .delete()
-    .eq("id", listingId)
-    .eq("owner_id", user.id);
+  let deleteQuery = supabase.from("listings").delete().eq("id", listingId);
+  if (!isAdmin) {
+    deleteQuery = deleteQuery.eq("owner_id", user.id);
+  }
+  const { error } = await deleteQuery;
 
   if (error) {
     // Codul SQLSTATE 23503 = Foreign Key Violation (obiectul are rezervări în public.bookings)
     // Aplicăm automat Soft Delete: arhivăm anunțul (`status = 'archived'`)
     if (error.code === "23503") {
-      const { error: archiveErr } = await supabase
+      let archiveQuery = supabase
         .from("listings")
         .update({
           status: "archived",
           updated_at: new Date().toISOString(),
         })
-        .eq("id", listingId)
-        .eq("owner_id", user.id);
+        .eq("id", listingId);
+
+      if (!isAdmin) {
+        archiveQuery = archiveQuery.eq("owner_id", user.id);
+      }
+
+      const { error: archiveErr } = await archiveQuery;
 
       if (archiveErr) {
         return errorResponse(
@@ -810,6 +961,7 @@ export async function deleteListingAction(
       revalidatePath("/listarile-mele");
       revalidatePath("/catalog");
       revalidatePath(`/obiect/${listingId}`);
+      revalidatePath("/admin");
       revalidatePath("/");
 
       return successResponse(
@@ -834,6 +986,7 @@ export async function deleteListingAction(
 
   revalidatePath("/listarile-mele");
   revalidatePath("/catalog");
+  revalidatePath("/admin");
   revalidatePath("/");
 
   return successResponse("Obiectul a fost șters definitiv din inventarul tău.", {
@@ -928,53 +1081,61 @@ export async function getPaginatedPublicListingsAction(
   const safeQ = filters.q ? filters.q.trim() : "";
   const hasSearchQuery = safeQ.length > 0;
 
-  // Pe paginile 2+ fără căutare text (`skipCount === true`), selectăm doar coloanele
-  // afișate pe ObjectCard (fără `description`) și nu forțăm `COUNT(*)` în PostgreSQL.
-  // Când există `q`, selectăm întotdeauna `*` pentru a include și `description` în scoring.
-  const listingColumns =
-    !hasSearchQuery && filters.skipCount
-      ? "id, catalog_code, owner_id, title, category, price_per_day, price_per_hour, deposit_ron, min_rental_days, cancellation_policy, rating_avg, rating_count, city, status, created_at, updated_at"
-      : "*";
+  // Factory intern pentru construirea interogării filtrate, permițând fallback automat
+  // dacă coloanele `is_featured` / `featured_until` din Migrația 011 nu există încă.
+  const buildFilteredQuery = (includeFeaturedColumns: boolean) => {
+    // Pe paginile 2+ fără căutare text (`skipCount === true`), selectăm doar coloanele
+    // afișate pe ObjectCard (fără `description`) și nu forțăm `COUNT(*)` în PostgreSQL.
+    // Când există `q`, selectăm întotdeauna `*` pentru a include și `description` în scoring.
+    const listingColumns =
+      !hasSearchQuery && filters.skipCount
+        ? includeFeaturedColumns
+          ? "id, catalog_code, owner_id, title, category, price_per_day, price_per_hour, deposit_ron, min_rental_days, cancellation_policy, rating_avg, rating_count, city, status, is_featured, featured_until, created_at, updated_at"
+          : "id, catalog_code, owner_id, title, category, price_per_day, price_per_hour, deposit_ron, min_rental_days, cancellation_policy, rating_avg, rating_count, city, status, created_at, updated_at"
+        : "*";
 
-  let query = supabase
-    .from("listings")
-    .select(
-      `
-      ${listingColumns},
-      images:listing_images(id, listing_id, storage_path, url, display_order),
-      ${ownerRelation}
-    `,
-      !hasSearchQuery && !filters.skipCount ? { count: "exact" } : {}
-    )
-    .eq("status", "available");
+    let q = supabase
+      .from("listings")
+      .select(
+        `
+        ${listingColumns},
+        images:listing_images(id, listing_id, storage_path, url, display_order),
+        ${ownerRelation}
+      `,
+        !hasSearchQuery && !filters.skipCount ? { count: "exact" } : {}
+      )
+      .eq("status", "available");
 
-  if (hasSegmentFilter && filters.segment) {
-    query = query.eq("owner.account_type", filters.segment);
-  }
+    if (hasSegmentFilter && filters.segment) {
+      q = q.eq("owner.account_type", filters.segment);
+    }
 
-  if (filters.category && filters.category !== "all") {
-    query = query.eq("category", filters.category);
-  }
+    if (filters.category && filters.category !== "all") {
+      q = q.eq("category", filters.category);
+    }
 
-  if (filters.city && filters.city !== "all") {
-    query = query.eq("city", filters.city);
-  }
+    if (filters.city && filters.city !== "all") {
+      q = q.eq("city", filters.city);
+    }
 
-  if (
-    typeof filters.minPrice === "number" &&
-    Number.isFinite(filters.minPrice) &&
-    filters.minPrice > 0
-  ) {
-    query = query.gte("price_per_day", filters.minPrice);
-  }
+    if (
+      typeof filters.minPrice === "number" &&
+      Number.isFinite(filters.minPrice) &&
+      filters.minPrice > 0
+    ) {
+      q = q.gte("price_per_day", filters.minPrice);
+    }
 
-  if (
-    typeof filters.maxPrice === "number" &&
-    Number.isFinite(filters.maxPrice) &&
-    filters.maxPrice > 0
-  ) {
-    query = query.lte("price_per_day", filters.maxPrice);
-  }
+    if (
+      typeof filters.maxPrice === "number" &&
+      Number.isFinite(filters.maxPrice) &&
+      filters.maxPrice > 0
+    ) {
+      q = q.lte("price_per_day", filters.maxPrice);
+    }
+
+    return q;
+  };
 
   const sort = filters.sort ?? "newest";
   const from = (page - 1) * pageSize;
@@ -985,9 +1146,10 @@ export async function getPaginatedPublicListingsAction(
   // ==========================================================================
   // Încărcăm anunțurile eligibile filtrate structural în SQL (limit 500) și
   // rulăm motorul `scoreListingSearchMatch` (fără diacritice, stemming românesc,
-  // toleranță la typo Levenshtein, căutare multi-cuvânt).
+  // toleranță la typo Levenshtein, căutare multi-cuvânt), adăugând un mic bonus
+  // de relevanță pentru anunțurile promovate (`is_featured` activ).
   if (hasSearchQuery) {
-    const { data, error } = await query
+    const { data, error } = await buildFilteredQuery(true)
       .order("created_at", { ascending: false })
       .limit(500);
 
@@ -998,9 +1160,8 @@ export async function getPaginatedPublicListingsAction(
     const mapped = data.map(mapRowToListingWithDetails);
 
     const scored = mapped
-      .map((item) => ({
-        item,
-        score: scoreListingSearchMatch(
+      .map((item) => {
+        const baseScore = scoreListingSearchMatch(
           {
             title: item.title,
             description: item.description,
@@ -1010,9 +1171,18 @@ export async function getPaginatedPublicListingsAction(
             catalog_code: item.catalog_code,
           },
           safeQ
-        ),
-      }))
-      .filter((entry) => entry.score > 0);
+        );
+        const featuredBonus =
+          baseScore > 0 && isListingCurrentlyFeatured(item)
+            ? FEATURED_SEARCH_SCORE_BONUS
+            : 0;
+        return {
+          item,
+          baseScore,
+          score: baseScore + featuredBonus,
+        };
+      })
+      .filter((entry) => entry.baseScore > 0);
 
     const compareCreatedDesc = (
       a: ListingWithDetails,
@@ -1065,24 +1235,49 @@ export async function getPaginatedPublicListingsAction(
   // ==========================================================================
   // RAMURA B: Navigare standard fără `q` (100% SQL paginat, zero overhead)
   // ==========================================================================
-  if (sort === "price_asc") {
-    query = query
-      .order("price_per_day", { ascending: true })
-      .order("created_at", { ascending: false });
-  } else if (sort === "price_desc") {
-    query = query
-      .order("price_per_day", { ascending: false })
-      .order("created_at", { ascending: false });
-  } else if (sort === "rating_desc") {
-    query = query
-      .order("rating_avg", { ascending: false, nullsFirst: false })
-      .order("rating_count", { ascending: false })
-      .order("created_at", { ascending: false });
-  } else {
-    query = query.order("created_at", { ascending: false });
-  }
+  const applySort = (
+    q: ReturnType<typeof buildFilteredQuery>,
+    useFeaturedOrder: boolean
+  ) => {
+    if (sort === "price_asc") {
+      return q
+        .order("price_per_day", { ascending: true })
+        .order("created_at", { ascending: false });
+    }
+    if (sort === "price_desc") {
+      return q
+        .order("price_per_day", { ascending: false })
+        .order("created_at", { ascending: false });
+    }
+    if (sort === "rating_desc") {
+      return q
+        .order("rating_avg", { ascending: false, nullsFirst: false })
+        .order("rating_count", { ascending: false })
+        .order("created_at", { ascending: false });
+    }
+    if (useFeaturedOrder) {
+      return q
+        .order("is_featured", { ascending: false })
+        .order("created_at", { ascending: false });
+    }
+    return q.order("created_at", { ascending: false });
+  };
 
-  const { data, count, error } = await query.range(from, to);
+  let { data, count, error } = await applySort(
+    buildFilteredQuery(true),
+    true
+  ).range(from, to);
+
+  // Fallback grațios înainte de aplicarea Migrației 011 (când `is_featured` nu există încă)
+  if (error && isMissingFeaturedColumnError(error)) {
+    const fallbackRes = await applySort(
+      buildFilteredQuery(false),
+      false
+    ).range(from, to);
+    data = fallbackRes.data;
+    count = fallbackRes.count;
+    error = fallbackRes.error;
+  }
 
   if (error || !data) {
     return emptyResult;

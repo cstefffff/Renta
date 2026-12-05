@@ -7,6 +7,13 @@ import { checkRateLimit } from "@/lib/security/rate-limit";
 import { dispatchNotification } from "@/app/actions/notifications";
 import { formatZodIssues } from "@/lib/validations/profile";
 import {
+  assertAccountActiveForWrite,
+  computeBookingFinancials,
+  getEffectiveCommissionRateForCategory,
+  getPlatformSettings,
+} from "@/lib/platform/settings";
+import { evaluatePromoCode, normalizePromoCode } from "@/lib/marketing/promo";
+import {
   createBookingSchema,
   parseIsoDateUtcMs,
 } from "@/lib/validations/bookings";
@@ -19,6 +26,8 @@ import type {
   ListingImage,
   PaymentRecord,
   Profile,
+  PromoCodeRecord,
+  PromoDiscountType,
 } from "@/lib/types/database";
 
 /**
@@ -95,6 +104,33 @@ export async function createBookingAction(
     );
   }
 
+  // 1B. Verificăm setările globale ale platformei (mod mentenanță / blocare rezervări noi).
+  // Administratorii rămân exceptați pentru a putea verifica fluxurile în mentenanță.
+  const platformSettings = await getPlatformSettings();
+  if (platformSettings.maintenance_mode || platformSettings.block_new_bookings) {
+    const { data: privateRoleRow } = await supabase
+      .from("profile_private")
+      .select("role")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    const isAdmin = privateRoleRow?.role === "admin";
+    if (!isAdmin) {
+      return errorResponse(
+        "Rezervările noi sunt temporar suspendate de administrator (mod mentenanță)."
+      );
+    }
+  }
+
+  // 1C. Verificăm ca utilizatorul să nu aibă contul suspendat/banat (Faza 18)
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate crea rezervări noi."
+    );
+  }
+
   // 2. Rate limiting (max 10 cereri de rezervare / minut per utilizator)
   const rl = checkRateLimit(`booking:create:${user.id}`, 10, 60_000);
   if (!rl.allowed) {
@@ -108,6 +144,7 @@ export async function createBookingAction(
   const rawStartDate = String(formData.get("start_date") ?? "").trim();
   const rawEndDate = String(formData.get("end_date") ?? "").trim();
   const rawNotes = String(formData.get("notes") ?? "").trim();
+  const rawPromoCode = String(formData.get("promo_code") ?? "").trim();
 
   const parsed = createBookingSchema.safeParse({
     listing_id: rawListingId,
@@ -131,11 +168,11 @@ export async function createBookingAction(
   const startMs = parseIsoDateUtcMs(startDate)!;
   const endMs = parseIsoDateUtcMs(endDate)!;
 
-  // 4. Încărcăm obiectul din `public.listings`
+  // 4. Încărcăm obiectul din `public.listings` (inclusiv `category` pt. comisionul pe categorie)
   const { data: listing, error: listingError } = await supabase
     .from("listings")
     .select(
-      "id, catalog_code, title, owner_id, price_per_day, min_rental_days, deposit_ron, status, city"
+      "id, catalog_code, title, category, owner_id, price_per_day, min_rental_days, deposit_ron, status, city"
     )
     .eq("id", listingId)
     .maybeSingle();
@@ -172,8 +209,89 @@ export async function createBookingAction(
   }
 
   const pricePerDay = Number(listing.price_per_day);
-  const totalPriceRon = Math.round(totalDays * pricePerDay * 100) / 100;
-  const platformFeeRon = Math.round(totalPriceRon * 0.1 * 100) / 100;
+  const rawRentalPriceRon = Math.round(totalDays * pricePerDay * 100) / 100;
+
+  // 5B. Validare și aplicare cod promoțional pe server (Faza 19 / M19.2).
+  // Analogie Java: re-validăm întotdeauna cuponul în serviciul tranzacțional
+  // (nu avem niciodată încredere în reducerea calculată în browser!).
+  let appliedPromoCode: string | null = null;
+  let discountRon = 0;
+  let finalTotalPriceRon = rawRentalPriceRon;
+
+  if (rawPromoCode.length > 0) {
+    const normalizedPromoCode = normalizePromoCode(rawPromoCode);
+    if (!/^[A-Z0-9_-]{3,32}$/.test(normalizedPromoCode)) {
+      return errorResponse(
+        "Codul promoțional introdus nu este valid. Verifică ortografia și reîncearcă."
+      );
+    }
+
+    const { data: promoRow, error: promoError } = await supabase
+      .from("promo_codes")
+      .select("*")
+      .eq("code", normalizedPromoCode)
+      .maybeSingle();
+
+    if (promoError || !promoRow) {
+      return errorResponse(
+        "Codul promoțional introdus nu este valid sau nu este activ."
+      );
+    }
+
+    const promoRecord: PromoCodeRecord = {
+      id: String(promoRow.id),
+      code: String(promoRow.code).toUpperCase(),
+      description: String(promoRow.description ?? ""),
+      discount_type: (
+        String(promoRow.discount_type ?? "percent").toLowerCase() === "fixed"
+          ? "fixed"
+          : "percent"
+      ) as PromoDiscountType,
+      discount_value: Number(promoRow.discount_value ?? 0) || 0,
+      min_order_ron: Number(promoRow.min_order_ron ?? 0) || 0,
+      max_uses:
+        promoRow.max_uses !== null && promoRow.max_uses !== undefined
+          ? Number(promoRow.max_uses)
+          : null,
+      uses_count: Number(promoRow.uses_count ?? 0) || 0,
+      category_slug: promoRow.category_slug
+        ? String(promoRow.category_slug)
+        : null,
+      expires_at: promoRow.expires_at ? String(promoRow.expires_at) : null,
+      is_active: Boolean(promoRow.is_active ?? false),
+      created_by: promoRow.created_by ? String(promoRow.created_by) : null,
+      created_at: String(promoRow.created_at ?? ""),
+      updated_at: String(promoRow.updated_at ?? ""),
+    };
+
+    const promoEvaluation = evaluatePromoCode(
+      promoRecord,
+      rawRentalPriceRon,
+      String(listing.category ?? "")
+    );
+
+    if (!promoEvaluation.valid) {
+      return errorResponse(
+        promoEvaluation.reason ??
+          "Codul promoțional nu este eligibil pentru această rezervare."
+      );
+    }
+
+    appliedPromoCode = promoRecord.code;
+    discountRon = promoEvaluation.discountRon;
+    finalTotalPriceRon = promoEvaluation.finalAmountRon;
+  }
+
+  // Calculăm rata efectivă de comision (%) pentru categoria obiectului și
+  // înghețăm valorile financiare în rezervare (Faza 18 — comision variabil pe categorie),
+  // calculate asupra sumei finale după eventuala reducere promoțională.
+  const commissionRatePct = await getEffectiveCommissionRateForCategory(
+    String(listing.category ?? "")
+  );
+  const financials = computeBookingFinancials(
+    finalTotalPriceRon,
+    commissionRatePct
+  );
 
   // 6. Verificăm suprapunerea cu rezervări deja confirmate
   const { data: overlappingBookings } = await supabase
@@ -218,23 +336,67 @@ export async function createBookingAction(
     );
   }
 
-  // 8. Inserăm rezervarea în `public.bookings`
-  const { data: createdBooking, error: insertError } = await supabase
+  // 8. Inserăm rezervarea în `public.bookings` cu fallback grațios în cascadă
+  // dacă Migrația 012 (`promo_code`, `discount_ron`) sau Migrația 011
+  // (`commission_rate_pct`) nu au fost aplicate încă (cod `42703` / `PGRST204`).
+  const baseInsertPayload = {
+    listing_id: listingId,
+    renter_id: user.id,
+    owner_id: listing.owner_id,
+    start_date: startDate,
+    end_date: endDate,
+    total_days: totalDays,
+    total_price_ron: finalTotalPriceRon,
+    platform_fee_ron: financials.platformFeeRon,
+    status: "pending" as const,
+    notes: notes && notes.length > 0 ? notes : null,
+  };
+
+  const withCommissionPayload = {
+    ...baseInsertPayload,
+    commission_rate_pct: financials.commissionRatePct,
+  };
+
+  let { data: createdBooking, error: insertError } = await supabase
     .from("bookings")
     .insert({
-      listing_id: listingId,
-      renter_id: user.id,
-      owner_id: listing.owner_id,
-      start_date: startDate,
-      end_date: endDate,
-      total_days: totalDays,
-      total_price_ron: totalPriceRon,
-      platform_fee_ron: platformFeeRon,
-      status: "pending",
-      notes: notes && notes.length > 0 ? notes : null,
+      ...withCommissionPayload,
+      promo_code: appliedPromoCode,
+      discount_ron: discountRon,
     })
     .select("*")
     .single();
+
+  if (
+    insertError &&
+    (insertError.code === "42703" ||
+      insertError.code === "PGRST204" ||
+      (insertError.message ?? "").toLowerCase().includes("promo_code") ||
+      (insertError.message ?? "").toLowerCase().includes("discount_ron"))
+  ) {
+    const fallbackNoPromo = await supabase
+      .from("bookings")
+      .insert(withCommissionPayload)
+      .select("*")
+      .single();
+    createdBooking = fallbackNoPromo.data;
+    insertError = fallbackNoPromo.error;
+  }
+
+  if (
+    insertError &&
+    (insertError.code === "42703" ||
+      insertError.code === "PGRST204" ||
+      (insertError.message ?? "").toLowerCase().includes("commission_rate_pct"))
+  ) {
+    const fallbackInsert = await supabase
+      .from("bookings")
+      .insert(baseInsertPayload)
+      .select("*")
+      .single();
+    createdBooking = fallbackInsert.data;
+    insertError = fallbackInsert.error;
+  }
 
   if (insertError || !createdBooking) {
     if (insertError?.code === "23P01") {
@@ -249,12 +411,41 @@ export async function createBookingAction(
     );
   }
 
+  // 8B. Incrementăm atomic contorul `uses_count` al codului promoțional (Faza 19)
+  if (appliedPromoCode) {
+    try {
+      await supabase.rpc("increment_promo_code_usage", {
+        p_code: appliedPromoCode,
+      });
+    } catch {
+      // Non-blocant: nu invalidăm o rezervare deja salvată dacă RPC-ul lipsește
+    }
+  }
+
   const booking = {
     ...createdBooking,
     total_days: Number(createdBooking.total_days),
     total_price_ron: Number(createdBooking.total_price_ron),
     platform_fee_ron: Number(createdBooking.platform_fee_ron),
+    commission_rate_pct:
+      createdBooking.commission_rate_pct !== null &&
+      createdBooking.commission_rate_pct !== undefined
+        ? Number(createdBooking.commission_rate_pct)
+        : financials.commissionRatePct,
+    promo_code: createdBooking.promo_code
+      ? String(createdBooking.promo_code)
+      : appliedPromoCode,
+    discount_ron:
+      createdBooking.discount_ron !== null &&
+      createdBooking.discount_ron !== undefined
+        ? Number(createdBooking.discount_ron)
+        : discountRon,
   } as Booking;
+
+  const promoSuffix =
+    appliedPromoCode && discountRon > 0
+      ? ` (cupon ${appliedPromoCode}: -${discountRon.toFixed(2)} RON)`
+      : "";
 
   // Notificăm non-blocant proprietarul despre noua cerere de rezervare (Faza 13 / M13.2)
   await dispatchNotification({
@@ -263,18 +454,21 @@ export async function createBookingAction(
     title: "Cerere nouă de rezervare",
     body: `Ai primit o cerere nouă pentru „${listing.title}” în perioada ${startDate} — ${endDate} (${totalDays} ${
       totalDays === 1 ? "zi" : "zile"
-    }, ${totalPriceRon} RON).`,
+    }, ${finalTotalPriceRon} RON${promoSuffix}).`,
     actionUrl: "/rezervarile-mele",
     bookingId: booking.id,
   });
 
   revalidatePath(`/obiect/${listingId}`);
   revalidatePath("/rezervarile-mele");
+  if (appliedPromoCode) {
+    revalidatePath("/admin");
+  }
 
   return successResponse(
     `Cererea de rezervare pentru „${listing.title}” (${
       totalDays === 1 ? "1 zi" : `${totalDays} zile`
-    } — ${totalPriceRon} RON) a fost trimisă proprietarului!`,
+    } — ${finalTotalPriceRon} RON${promoSuffix}) a fost trimisă proprietarului!`,
     booking
   );
 }
@@ -539,6 +733,15 @@ function mapRowToBookingWithDetails(row: any): BookingWithDetails {
     total_days: Number(row.total_days),
     total_price_ron: Number(row.total_price_ron),
     platform_fee_ron: Number(row.platform_fee_ron),
+    commission_rate_pct:
+      row.commission_rate_pct !== null && row.commission_rate_pct !== undefined
+        ? Number(row.commission_rate_pct)
+        : null,
+    promo_code: row.promo_code ? String(row.promo_code) : null,
+    discount_ron:
+      row.discount_ron !== null && row.discount_ron !== undefined
+        ? Number(row.discount_ron)
+        : 0,
     status: row.status,
     notes: row.notes ?? null,
     created_at: row.created_at,

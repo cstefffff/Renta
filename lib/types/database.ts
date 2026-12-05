@@ -112,6 +112,27 @@ export interface ProfilePrivate {
   phone_verified: boolean;
   role: UserRole;
   updated_at: string;
+  // Câmpuri administrative adăugate în Faza 18 (Migrația 011):
+  is_banned?: boolean;
+  banned_reason?: string | null;
+  banned_at?: string | null;
+  banned_until?: string | null;
+  banned_by?: string | null;
+  admin_notes?: string | null;
+  // Preferință GDPR comunicări comerciale (Faza 19 / Migrația 012):
+  marketing_opt_in?: boolean;
+  marketing_opt_in_updated_at?: string | null;
+}
+
+/**
+ * Starea evaluată de suspendare/ban pentru un utilizator (Faza 18 / M18.1).
+ */
+export interface UserBanStatus {
+  isBanned: boolean;
+  reason: string | null;
+  bannedAt: string | null;
+  bannedUntil: string | null;
+  bannedBy?: string | null;
 }
 
 /**
@@ -133,6 +154,9 @@ export interface Listing {
   rating_count: number;
   city: string;
   status: ListingStatus;
+  /** Promovare (Featured) gestionată exclusiv de administrator (Faza 18) */
+  is_featured?: boolean;
+  featured_until?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -195,6 +219,12 @@ export interface Booking {
   total_days: number;
   total_price_ron: number;
   platform_fee_ron: number;
+  /** Rata de comision (%) aplicată la crearea rezervării (Faza 18) */
+  commission_rate_pct?: number | null;
+  /** Cod promoțional aplicat la crearea rezervării (Faza 19 / Migrația 012) */
+  promo_code?: string | null;
+  /** Reducerea aplicată în RON prin cod promoțional (Faza 19 / Migrația 012) */
+  discount_ron?: number;
   status: BookingStatus;
   notes: string | null;
   created_at: string;
@@ -300,6 +330,8 @@ export interface PaymentRecord {
   stripe_deposit_intent_id: string | null;
   payment_status: PaymentStatus;
   deposit_status: DepositStatus;
+  /** Suma capturată din garanție (total sau parțial la dispute — Faza 18) */
+  captured_deposit_ron?: number;
   paid_at: string | null;
   released_at: string | null;
   created_at: string;
@@ -368,6 +400,7 @@ export type DisputeStatus =
   | "under_review"
   | "resolved_renter"
   | "resolved_owner"
+  | "resolved_partial"
   | "closed";
 
 export interface HandoverProof {
@@ -389,6 +422,11 @@ export interface DisputeRecord {
   description: string;
   claimed_amount_ron: number;
   status: DisputeStatus;
+  // Metadate rezoluție administrativă (Faza 18 / Migrația 011):
+  resolved_amount_ron?: number | null;
+  resolution_notes?: string | null;
+  resolved_by?: string | null;
+  resolved_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -486,12 +524,15 @@ export type ListingReportStatus = "open" | "dismissed" | "action_taken";
 export interface AdminAuditLog {
   id: string;
   admin_id: string;
+  admin_name: string | null;
   action: string;
   target_type: string;
   target_id: string;
   details: Record<string, unknown>;
   created_at: string;
 }
+
+export type AdminAuditLogRow = AdminAuditLog;
 
 export interface ListingReportRecord {
   id: string;
@@ -509,17 +550,30 @@ export interface ListingReportRecord {
 export interface AdminUserRow extends Profile {
   role: UserRole;
   listings_count: number;
+  /** Stare administrativă de suspendare/ban & note interne (Faza 18 / Migrația 011) */
+  is_banned: boolean;
+  banned_reason: string | null;
+  banned_at: string | null;
+  banned_until: string | null;
+  admin_notes: string | null;
+  /** Evaluat dinamic prin `isBanCurrentlyActive(is_banned, banned_until)` */
+  is_currently_banned: boolean;
 }
 
 export interface AdminListingRow {
   id: string;
   catalog_code: string;
   title: string;
+  description?: string;
   category: string;
   city: string;
   price_per_day: number;
   deposit_ron: number;
+  min_rental_days?: number;
   status: ListingStatus;
+  /** Promovare (Featured) gestionată de Super-Admin (Faza 18) */
+  is_featured: boolean;
+  featured_until: string | null;
   rating_avg: number | null;
   rating_count: number;
   owner_id: string;
@@ -541,10 +595,22 @@ export interface AdminBookingRow {
   total_days: number;
   total_price_ron: number;
   platform_fee_ron: number;
+  /** Rata de comision (%) aplicată la crearea rezervării (Faza 18) */
+  commission_rate_pct?: number | null;
+  /** Cod promoțional și reducere aplicată la rezervare (Faza 19) */
+  promo_code?: string | null;
+  discount_ron?: number;
   status: BookingStatus;
   payment_status: PaymentStatus | null;
   deposit_status: DepositStatus | null;
+  /** Suma capturată din garanție (total sau parțial — Faza 18) */
+  captured_deposit_ron?: number;
   created_at: string;
+}
+
+export interface AdminDisputeRow extends DisputeRecord {
+  booking_code?: string;
+  deposit_amount_ron?: number;
 }
 
 export interface AdminBreakdownItem {
@@ -555,7 +621,7 @@ export interface AdminBreakdownItem {
 
 /**
  * Reprezentarea unei categorii dinamice din tabelul `public.platform_categories`
- * (gestionabilă la cald din Panoul Admin `/admin` — v1.5.0).
+ * (gestionabilă la cald din Panoul Admin `/admin` — v1.5.0 & Faza 18).
  */
 export interface PlatformCategory {
   id: string;
@@ -566,6 +632,37 @@ export interface PlatformCategory {
   icon_key: string;
   sort_order: number;
   is_active: boolean;
+  /** Override opțional de comision (%) pentru categorie; `null` => comision implicit platformă */
+  commission_rate_pct: number | null;
+}
+
+/**
+ * Varianta vizuală a bannerului global de anunț din `public.platform_settings` (Faza 18).
+ */
+export type AnnouncementVariant = "info" | "promo" | "warning";
+
+/**
+ * Reprezentarea rândului singleton din tabelul `public.platform_settings`
+ * (Configurație globală live gestionată din Super-Admin `/admin` — Faza 18).
+ */
+export interface PlatformSettings {
+  default_commission_rate_pct: number;
+  max_images_per_listing: number;
+  max_deposit_ron: number;
+  maintenance_mode: boolean;
+  maintenance_message: string;
+  block_new_bookings: boolean;
+  allow_new_registrations: boolean;
+  announcement_enabled: boolean;
+  announcement_text: string;
+  announcement_url: string | null;
+  announcement_variant: AnnouncementVariant;
+  issuer_name: string;
+  issuer_cui: string;
+  issuer_address: string;
+  issuer_vat_rate: number;
+  updated_by: string | null;
+  updated_at: string;
 }
 
 /**
@@ -585,6 +682,8 @@ export interface AdminDashboardData {
   currentUserId: string | null;
   migrationMissing?: boolean;
   taxonomyMigrationMissing?: boolean;
+  migration011Missing: boolean;
+  platformSettings: PlatformSettings;
   kpis: {
     totalUsers: number;
     personalUsers: number;
@@ -615,7 +714,7 @@ export interface AdminDashboardData {
   categoryBreakdown: AdminBreakdownItem[];
   cityBreakdown: AdminBreakdownItem[];
   bookingStatusBreakdown: AdminBreakdownItem[];
-  disputes: (DisputeRecord & { booking_code?: string })[];
+  disputes: AdminDisputeRow[];
   companies: Profile[];
   reports: ListingReportRecord[];
   auditLogs: AdminAuditLog[];
@@ -624,27 +723,36 @@ export interface AdminDashboardData {
 }
 
 /**
- * DTO Read-Only pentru funcționalitatea Admin 360° Account Inspector (`/admin/users/[userId]`).
+ * DTO pentru funcționalitatea Admin 360° Account Inspector (`/admin/utilizatori/[id]`).
  *
  * Analogie C / Java:
- * - În Java (Spring Boot), acesta este un DTO imutabil (`record AdminUserInspectionData(...)`)
- *   returnat de un endpoint `@GetMapping("/admin/users/{id}")` protejat prin
- *   `@PreAuthorize("hasRole('ADMIN')")`.
- * - Oferă o imagine de ansamblu 360° (View-Only / Read-Only) asupra unui cont:
- *   profil public + date private (telefon, CUI, rol), statistici financiare,
- *   inventar complet de anunțuri, rezervări ca proprietar și chiriaș, facturi
- *   și jurnalul de audit administrativ care vizează acest utilizator.
+ * - În Java (Spring Boot), acesta este un DTO agregat (`AdminUserInspectionData`)
+ *   returnat de un serviciu protejat prin `@PreAuthorize("hasRole('ADMIN')")`.
+ * - Oferă imaginea completă 360° asupra unui cont: profil public + date private
+ *   (telefon, CUI, rol, stare ban, note interne), cont de payout, statistici
+ *   financiare reale (`total_price_ron - platform_fee_ron`), inventar complet,
+ *   rezervări ca proprietar și chiriaș, plăți, dispute, recenzii (primite & scrise),
+ *   facturi și jurnalul de audit administrativ.
  */
 export interface AdminUserInspectionData {
   authorized: boolean;
   adminUserId: string | null;
+  migration011Missing: boolean;
+  isCurrentlyBanned: boolean;
   user:
     | (Profile & {
         role: UserRole;
         phone: string | null;
         company_cui: string | null;
+        is_banned: boolean;
+        banned_reason: string | null;
+        banned_at: string | null;
+        banned_until: string | null;
+        admin_notes: string | null;
+        is_currently_banned: boolean;
       })
     | null;
+  payoutAccount: PayoutAccount | null;
   stats: {
     totalListings: number;
     activeListings: number;
@@ -660,6 +768,127 @@ export interface AdminUserInspectionData {
   listings: ListingWithDetails[];
   bookingsAsOwner: AdminBookingRow[];
   bookingsAsRenter: AdminBookingRow[];
+  payments: PaymentRecord[];
+  disputes: AdminDisputeRow[];
+  reviews: {
+    received: Review[];
+    written: Review[];
+  };
   invoices: InvoiceRecord[];
   auditLogs: AdminAuditLog[];
+}
+
+/**
+ * ============================================================================
+ * Tipuri pentru Marketing & Growth Hub (Faza 19 / Migrația 012)
+ * ============================================================================
+ * Analogie C / Java:
+ * - `PromoDiscountType`, `MarketingChannel`, `MarketingAudienceSegment` sunt
+ *   echivalentul `enum`-urilor Java care constrâng valorile acceptate în DTO-uri
+ *   și în constrângerile SQL `CHECK (...)`.
+ * - `PromoCodeRecord` și `MarketingCampaignRecord` mapează 1-la-1 rândurile
+ *   din tabelele `public.promo_codes` și `public.marketing_campaigns`.
+ */
+export type PromoDiscountType = "percent" | "fixed";
+
+export interface PromoCodeRecord {
+  id: string;
+  code: string;
+  description: string;
+  discount_type: PromoDiscountType;
+  discount_value: number;
+  min_order_ron: number;
+  max_uses: number | null;
+  uses_count: number;
+  category_slug: string | null;
+  expires_at: string | null;
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type MarketingChannel = "in_app" | "email" | "both";
+
+export type MarketingAudienceSegment =
+  | "all"
+  | "individual"
+  | "company"
+  | "active_owners"
+  | "city";
+
+export type MarketingDeliveryMode = "resend" | "sandbox" | "in_app_only";
+
+export interface MarketingCampaignRecord {
+  id: string;
+  title: string;
+  subject: string;
+  body: string;
+  cta_label: string | null;
+  cta_url: string | null;
+  channel: MarketingChannel;
+  audience_segment: MarketingAudienceSegment;
+  audience_city: string | null;
+  respect_opt_in: boolean;
+  recipients_count: number;
+  in_app_sent_count: number;
+  email_sent_count: number;
+  delivery_mode: MarketingDeliveryMode;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface MarketingAudienceRow {
+  id: string;
+  email: string | null;
+  full_name: string;
+  account_type: AccountType;
+  city: string;
+  marketing_opt_in: boolean;
+  has_active_listings: boolean;
+}
+
+export interface PromoCodeValidationData {
+  valid: boolean;
+  code: string;
+  discountRon: number;
+  finalAmountRon: number;
+  description: string;
+  discountType: PromoDiscountType;
+  discountValue: number;
+}
+
+export interface AdminMarketingData {
+  authorized: boolean;
+  migration012Missing: boolean;
+  resendConfigured: boolean;
+  emailMode: "resend" | "sandbox";
+  promoCodes: PromoCodeRecord[];
+  campaigns: MarketingCampaignRecord[];
+  audience: {
+    totalAudienceCount: number;
+    optedInCount: number;
+    activeOwnersCount: number;
+    emailMode: "resend" | "sandbox";
+    audienceRows: MarketingAudienceRow[];
+  };
+  audienceStats: {
+    totalUsers: number;
+    optInUsers: number;
+    optOutUsers: number;
+    individualUsers: number;
+    companyUsers: number;
+    activeOwners: number;
+    byCity: {
+      city: string;
+      total: number;
+      optIn: number;
+    }[];
+  };
+  promoStats: {
+    totalCodes: number;
+    activeCodes: number;
+    totalRedemptions: number;
+    totalDiscountGivenRon: number;
+  };
 }

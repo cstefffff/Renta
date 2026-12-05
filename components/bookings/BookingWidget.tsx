@@ -3,12 +3,21 @@
 import { useState, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, CheckCircle2, ShieldCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  ShieldCheck,
+  Tag,
+  X,
+} from "lucide-react";
 import { createBookingAction } from "@/app/actions/bookings";
+import { validatePromoCodeForBookingAction } from "@/app/actions/marketing";
 import { DateRangePicker } from "@/components/bookings/DateRangePicker";
 import { formatDateRangeRo, getTodayLocalKey } from "@/lib/utils/booking-dates";
 import type {
   CancellationPolicy,
+  PromoCodeValidationData,
   UnavailableDateRange,
 } from "@/lib/types/database";
 
@@ -26,6 +35,8 @@ import type {
  */
 interface BookingWidgetProps {
   listingId: string;
+  /** Slug-ul categoriei anunțului — folosit la validarea codurilor promoționale pe categorie. */
+  categorySlug?: string;
   pricePerDay: number;
   /** Păstrat opțional pentru compatibilitate viitoare; platforma afișează exclusiv tariful pe zi. */
   pricePerHour?: number | null;
@@ -36,6 +47,10 @@ interface BookingWidgetProps {
   isOwner: boolean;
   isLoggedIn: boolean;
   isAvailable: boolean;
+  /** Rata efectivă de comision (%) pentru categoria anunțului (default 10%). */
+  commissionRatePct?: number;
+  /** `true` când platforma este în mentenanță sau rezervările noi sunt blocate global. */
+  bookingsBlocked?: boolean;
 }
 
 function formatDaysLabel(days: number): string {
@@ -55,6 +70,7 @@ function getCancellationLabel(policy: CancellationPolicy): string {
 
 export function BookingWidget({
   listingId,
+  categorySlug,
   pricePerDay,
   depositRon = 0,
   minRentalDays = 1,
@@ -63,6 +79,8 @@ export function BookingWidget({
   isOwner,
   isLoggedIn,
   isAvailable,
+  commissionRatePct = 10,
+  bookingsBlocked = false,
 }: BookingWidgetProps) {
   const router = useRouter();
   const [startDate, setStartDate] = useState<string>(() => getTodayLocalKey());
@@ -73,12 +91,28 @@ export function BookingWidget({
     message: string;
   } | null>(null);
 
-  // Calculăm în timp real numărul de zile, costul și verificăm suprapunerile calendaristice
+  // Stare opțională pentru aplicarea unui cod promoțional (Faza 19 / M19.3)
+  const [promoExpanded, setPromoExpanded] = useState<boolean>(false);
+  const [promoInput, setPromoInput] = useState<string>("");
+  const [promoBusy, setPromoBusy] = useState<boolean>(false);
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [appliedPromo, setAppliedPromo] =
+    useState<PromoCodeValidationData | null>(null);
+
+  const effectiveCommissionPct =
+    Number.isFinite(commissionRatePct) && commissionRatePct >= 0
+      ? Math.round(commissionRatePct * 100) / 100
+      : 10;
+
+  // Calculăm în timp real numărul de zile, costul (inclusiv eventuala reducere promo)
+  // și verificăm suprapunerile calendaristice
   const calculation = useMemo(() => {
     if (!startDate || !endDate) {
       return {
         valid: false,
         totalDays: 0,
+        rawTotalRon: 0,
+        discountRon: 0,
         totalRon: 0,
         feeRon: 0,
         belowMinDays: false,
@@ -93,6 +127,8 @@ export function BookingWidget({
       return {
         valid: false,
         totalDays: 0,
+        rawTotalRon: 0,
+        discountRon: 0,
         totalRon: 0,
         feeRon: 0,
         belowMinDays: false,
@@ -113,21 +149,91 @@ export function BookingWidget({
         (r) => startDate <= r.end_date && endDate >= r.start_date
       ) ?? null;
 
-    const totalRon = Math.round(totalDays * pricePerDay * 100) / 100;
-    const feeRon = Math.round(totalRon * 0.1 * 100) / 100;
+    const rawTotalRon = Math.round(totalDays * pricePerDay * 100) / 100;
+    const discountRon = appliedPromo
+      ? Math.max(
+          0,
+          Math.min(rawTotalRon, Math.round(appliedPromo.discountRon * 100) / 100)
+        )
+      : 0;
+    const totalRon = Math.max(
+      0,
+      Math.round((rawTotalRon - discountRon) * 100) / 100
+    );
+    // Comisionul platformei se calculează asupra sumei finale reduse (identic cu server-ul)
+    const feeRon =
+      Math.round(totalRon * (effectiveCommissionPct / 100) * 100) / 100;
 
     return {
       valid: !belowMinDays && !overlappingRange,
       totalDays,
+      rawTotalRon,
+      discountRon,
       totalRon,
       feeRon,
       belowMinDays,
       overlappingRange,
     };
-  }, [startDate, endDate, pricePerDay, minRentalDays, unavailableRanges]);
+  }, [
+    startDate,
+    endDate,
+    pricePerDay,
+    minRentalDays,
+    unavailableRanges,
+    effectiveCommissionPct,
+    appliedPromo,
+  ]);
+
+  async function handleApplyPromo() {
+    const cleanCode = promoInput.trim().toUpperCase();
+    if (!cleanCode) {
+      setPromoError("Introdu un cod promoțional.");
+      return;
+    }
+    if (calculation.rawTotalRon <= 0) {
+      setPromoError("Selectează mai întâi o perioadă validă de închiriere.");
+      return;
+    }
+
+    setPromoBusy(true);
+    setPromoError(null);
+    try {
+      const res = await validatePromoCodeForBookingAction({
+        code: cleanCode,
+        rentalAmountRon: calculation.rawTotalRon,
+        categorySlug: categorySlug ?? null,
+      });
+
+      if (!res.success || !res.data || !res.data.valid) {
+        setAppliedPromo(null);
+        setPromoError(res.error || "Codul promoțional nu este valid.");
+        return;
+      }
+
+      setAppliedPromo(res.data);
+      setPromoInput(res.data.code);
+      setPromoExpanded(false);
+    } catch {
+      setPromoError("Nu am putut verifica codul promoțional. Încearcă din nou.");
+    } finally {
+      setPromoBusy(false);
+    }
+  }
+
+  function handleRemovePromo() {
+    setAppliedPromo(null);
+    setPromoInput("");
+    setPromoError(null);
+  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (bookingsBlocked) {
+      setErrorMsg(
+        "Rezervările noi sunt temporar suspendate pe platformă. Încearcă din nou mai târziu."
+      );
+      return;
+    }
     if (calculation.belowMinDays) {
       setErrorMsg(
         `Durata minimă de închiriere pentru acest obiect este de ${formatDaysLabel(
@@ -160,12 +266,19 @@ export function BookingWidget({
     formData.set("listing_id", listingId);
     formData.set("start_date", startDate);
     formData.set("end_date", endDate);
+    if (appliedPromo) {
+      formData.set("promo_code", appliedPromo.code);
+    }
 
     try {
       const result = await createBookingAction(formData);
       if (result && !result.success) {
         setErrorMsg(result.error || "Nu s-a putut înregistra rezervarea.");
       } else {
+        setAppliedPromo(null);
+        setPromoInput("");
+        setPromoExpanded(false);
+        setPromoError(null);
         setSuccessInfo({
           message:
             result?.message ||
@@ -199,6 +312,24 @@ export function BookingWidget({
           )}
         </div>
       </div>
+
+      {/* Avertisment dacă rezervările noi sunt blocate la nivel de platformă */}
+      {bookingsBlocked && (
+        <div
+          role="status"
+          className="p-3.5 rounded-xl border border-amber-200/90 bg-amber-50/90 text-xs text-amber-950 font-medium flex items-start gap-2"
+        >
+          <AlertTriangle
+            className="w-4 h-4 text-amber-600 shrink-0 mt-0.5"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+          <span>
+            Rezervările noi sunt temporar suspendate pe platformă. Te rugăm să
+            revii în curând.
+          </span>
+        </div>
+      )}
 
       {/* Avertisment dacă obiectul este indisponibil */}
       {!isAvailable && (
@@ -298,6 +429,9 @@ export function BookingWidget({
           {/* Selector custom de interval: Preluare & Returnare */}
           <input type="hidden" name="start_date" value={startDate} />
           <input type="hidden" name="end_date" value={endDate} />
+          {appliedPromo && (
+            <input type="hidden" name="promo_code" value={appliedPromo.code} />
+          )}
           <DateRangePicker
             startDate={startDate}
             endDate={endDate}
@@ -305,11 +439,125 @@ export function BookingWidget({
               setStartDate(nextStart);
               setEndDate(nextEnd);
               setErrorMsg(null);
+              if (appliedPromo) {
+                setAppliedPromo(null);
+                setPromoExpanded(true);
+                setPromoError(
+                  "Perioada s-a modificat — apasă „Aplică” pentru a recalcula reducerea."
+                );
+              }
             }}
             unavailableRanges={unavailableRanges}
             minRentalDays={minRentalDays}
-            disabled={!isAvailable || loading}
+            disabled={!isAvailable || bookingsBlocked || loading}
           />
+
+          {/* Cod promoțional opțional — colapsabil pentru a păstra formularul minimalist */}
+          {isLoggedIn && isAvailable && !bookingsBlocked && (
+            <div className="space-y-1.5">
+              {appliedPromo ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/90 px-3 py-2 text-xs text-emerald-800">
+                  <div className="inline-flex items-center gap-1.5 min-w-0">
+                    <Tag
+                      className="w-3.5 h-3.5 shrink-0 text-emerald-700"
+                      strokeWidth={1.8}
+                      aria-hidden="true"
+                    />
+                    <span className="font-mono font-bold truncate">
+                      {appliedPromo.code}
+                    </span>
+                    <span className="font-semibold tabular-nums whitespace-nowrap">
+                      &middot; -{calculation.discountRon} RON
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRemovePromo}
+                    className="p-0.5 rounded-md text-emerald-700 hover:bg-emerald-100 transition-colors cursor-pointer shrink-0"
+                    aria-label="Elimină codul promoțional"
+                    title="Elimină codul promoțional"
+                  >
+                    <X
+                      className="w-3.5 h-3.5"
+                      strokeWidth={1.8}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+              ) : !promoExpanded ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPromoExpanded(true);
+                    setPromoError(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-ochre hover:text-ochre-hover transition-colors cursor-pointer"
+                >
+                  <Tag
+                    className="w-3.5 h-3.5 shrink-0"
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                  <span>Ai un cod promoțional?</span>
+                </button>
+              ) : (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={promoInput}
+                      onChange={(e) => {
+                        setPromoInput(e.target.value.toUpperCase());
+                        if (promoError) setPromoError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleApplyPromo();
+                        }
+                      }}
+                      placeholder="Cod promo (ex: RENTA10)"
+                      disabled={promoBusy || loading}
+                      aria-label="Cod promoțional"
+                      className="min-w-0 flex-1 bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-mono font-semibold uppercase text-ink placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-ink-muted/70 focus:outline-none focus:border-ochre focus:ring-2 focus:ring-ochre/15"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleApplyPromo()}
+                      disabled={promoBusy || loading || !promoInput.trim()}
+                      className="px-3 py-1.5 rounded-xl bg-ink hover:bg-ink/90 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                    >
+                      {promoBusy ? "..." : "Aplică"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromoExpanded(false);
+                        setPromoError(null);
+                      }}
+                      disabled={promoBusy}
+                      className="p-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-ink-muted hover:text-ink transition-colors cursor-pointer shrink-0"
+                      aria-label="Închide câmpul de cod promoțional"
+                    >
+                      <X
+                        className="w-3.5 h-3.5"
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+                  {promoError && (
+                    <p
+                      role="alert"
+                      className="text-[11px] font-medium text-rose-700 leading-snug"
+                    >
+                      {promoError}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Sumar preț calculat în timp real */}
           <div className="p-4 rounded-xl border border-slate-200/80 bg-slate-50/70 space-y-2 text-xs">
@@ -322,12 +570,23 @@ export function BookingWidget({
                   : "Închiriere"}
               </span>
               <span className="text-ink font-semibold tabular-nums">
-                {calculation.totalDays > 0 ? `${calculation.totalRon} RON` : "—"}
+                {calculation.totalDays > 0
+                  ? `${calculation.rawTotalRon} RON`
+                  : "—"}
               </span>
             </div>
 
+            {appliedPromo && calculation.discountRon > 0 && (
+              <div className="flex items-center justify-between text-[11px] text-emerald-700 font-semibold">
+                <span>Reducere ({appliedPromo.code})</span>
+                <span className="tabular-nums">
+                  -{calculation.discountRon} RON
+                </span>
+              </div>
+            )}
+
             <div className="flex items-center justify-between text-[11px] text-ink-muted">
-              <span>Comision platformă inclus (10%)</span>
+              <span>Comision platformă inclus ({effectiveCommissionPct}%)</span>
               <span className="tabular-nums">
                 {calculation.totalDays > 0 ? `${calculation.feeRon} RON` : "—"}
               </span>
@@ -344,10 +603,19 @@ export function BookingWidget({
 
             <div className="pt-2.5 border-t border-slate-200/80 flex items-center justify-between text-sm font-bold text-ink">
               <span>Total închiriere</span>
-              <span className="text-ochre tabular-nums text-base">
-                {calculation.totalDays > 0
-                  ? `${calculation.totalRon} RON`
-                  : "Dată invalidă"}
+              <span className="text-ochre tabular-nums text-base inline-flex items-baseline gap-1.5">
+                {calculation.totalDays > 0 ? (
+                  <>
+                    {calculation.discountRon > 0 && (
+                      <span className="text-xs font-normal text-ink-muted line-through">
+                        {calculation.rawTotalRon} RON
+                      </span>
+                    )}
+                    <span>{calculation.totalRon} RON</span>
+                  </>
+                ) : (
+                  "Dată invalidă"
+                )}
               </span>
             </div>
           </div>
@@ -389,10 +657,14 @@ export function BookingWidget({
           {isLoggedIn ? (
             <button
               type="submit"
-              disabled={loading || !isAvailable || !calculation.valid}
+              disabled={
+                loading || !isAvailable || bookingsBlocked || !calculation.valid
+              }
               className="w-full bg-ochre hover:bg-ochre-hover disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold py-3 px-5 rounded-xl shadow-xs transition-colors text-sm cursor-pointer"
             >
-              {loading
+              {bookingsBlocked
+                ? "Rezervări temporar suspendate"
+                : loading
                 ? "Se trimite cererea..."
                 : "Trimite cerere de rezervare"}
             </button>

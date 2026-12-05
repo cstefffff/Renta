@@ -45,6 +45,8 @@ export interface CategoryOption {
   label: string;
   description: string;
   icon_key: CategoryIconKey;
+  /** Override opțional de comision (%) din `platform_categories.commission_rate_pct` (Faza 18) */
+  commissionRatePct?: number | null;
 }
 
 /**
@@ -57,6 +59,7 @@ export const LISTING_CATEGORIES: readonly CategoryOption[] = [
     label: "Scule & Unelte Bricolaj",
     description: "Bormașini, rotopercutoare, polizoare, scări, compresoare, aparate de sudură",
     icon_key: "wrench",
+    commissionRatePct: null,
   },
   {
     slug: "foto-video",
@@ -64,6 +67,7 @@ export const LISTING_CATEGORIES: readonly CategoryOption[] = [
     label: "Foto, Video & Audio",
     description: "Aparate mirrorless/DSLR, obiective, lumini studio, microfoane, drone",
     icon_key: "camera",
+    commissionRatePct: null,
   },
   {
     slug: "camping-outdoor",
@@ -71,6 +75,7 @@ export const LISTING_CATEGORIES: readonly CategoryOption[] = [
     label: "Camping & Outdoor",
     description: "Corturi, saci de dormit, lăzi frigorifice, suporturi auto/bicicletă",
     icon_key: "tent",
+    commissionRatePct: null,
   },
   {
     slug: "evenimente-party",
@@ -78,6 +83,7 @@ export const LISTING_CATEGORIES: readonly CategoryOption[] = [
     label: "Evenimente & Party",
     description: "Boxe active, proiectoare, mașini de fum, pavilioane, mese pliante",
     icon_key: "party-popper",
+    commissionRatePct: null,
   },
   {
     slug: "electronice",
@@ -85,6 +91,7 @@ export const LISTING_CATEGORIES: readonly CategoryOption[] = [
     label: "Electronice & Gaming",
     description: "Console PS5/Xbox, ochelari VR, proiectoare 4K, stații de energie portabile",
     icon_key: "gamepad-2",
+    commissionRatePct: null,
   },
   {
     slug: "vestimentar",
@@ -92,6 +99,7 @@ export const LISTING_CATEGORIES: readonly CategoryOption[] = [
     label: "Vestimentar & Ocazii",
     description: "Costume de gală, smochinguri, rochii de eveniment, echipamente tematice",
     icon_key: "shirt",
+    commissionRatePct: null,
   },
   {
     slug: "sport-timp-liber",
@@ -99,6 +107,7 @@ export const LISTING_CATEGORIES: readonly CategoryOption[] = [
     label: "Sport & Timp Liber",
     description: "Biciclete, plăci SUP/caiac, echipament schi/snowboard, role",
     icon_key: "bike",
+    commissionRatePct: null,
   },
   {
     slug: "altele",
@@ -106,6 +115,7 @@ export const LISTING_CATEGORIES: readonly CategoryOption[] = [
     label: "Alte Echipamente",
     description: "Aparate de curățat cu abur/presiune, dezumidificatoare, instrumente muzicale",
     icon_key: "package",
+    commissionRatePct: null,
   },
 ] as const;
 

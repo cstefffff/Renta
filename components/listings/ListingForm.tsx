@@ -60,6 +60,10 @@ interface ListingFormProps {
   })[];
   /** Orașe active din DB (`getActiveTaxonomy()`), cu fallback la `RENTA_CITIES`. */
   cities?: readonly (string | Pick<PlatformCity, "name">)[];
+  /** Numărul maxim de fotografii per anunț din `platform_settings` (default `MAX_LISTING_IMAGES`). */
+  maxImages?: number;
+  /** Plafonul maxim al garanției returnabile în RON din `platform_settings` (default `50000`). */
+  maxDepositRon?: number;
 }
 
 const INPUT_CLASS =
@@ -88,9 +92,20 @@ export function ListingForm({
   initialListing,
   categories,
   cities,
+  maxImages = MAX_LISTING_IMAGES,
+  maxDepositRon = 50000,
 }: ListingFormProps) {
   const router = useRouter();
   const isEdit = mode === "edit" && Boolean(initialListing);
+
+  const effectiveMaxImages =
+    Number.isFinite(maxImages) && maxImages >= 1
+      ? Math.round(maxImages)
+      : MAX_LISTING_IMAGES;
+  const effectiveMaxDepositRon =
+    Number.isFinite(maxDepositRon) && maxDepositRon >= 0
+      ? maxDepositRon
+      : 50000;
 
   const baseCategories =
     categories && categories.length > 0 ? categories : LISTING_CATEGORIES;
@@ -152,7 +167,7 @@ export function ListingForm({
   const remainingExistingCount = existingImages.filter(
     (img) => !removedImageIds.includes(img.id)
   ).length;
-  const maxNewImages = Math.max(0, MAX_LISTING_IMAGES - remainingExistingCount);
+  const maxNewImages = Math.max(0, effectiveMaxImages - remainingExistingCount);
 
   function toggleRemoveImage(imgId: string) {
     setImageError(null);
@@ -176,7 +191,7 @@ export function ListingForm({
       event.target.value = "";
       setSelectedFiles([]);
       setImageError(
-        `Ai atins deja limita maximă de ${MAX_LISTING_IMAGES} fotografii. Șterge o fotografie existentă pentru a adăuga altele noi.`
+        `Ai atins deja limita maximă de ${effectiveMaxImages} fotografii. Șterge o fotografie existentă pentru a adăuga altele noi.`
       );
       return;
     }
@@ -214,9 +229,9 @@ export function ListingForm({
     }
 
     // Verificăm limita totală (poze existente păstrate + poze noi selectate)
-    if (remainingExistingCount + selectedFiles.length > MAX_LISTING_IMAGES) {
+    if (remainingExistingCount + selectedFiles.length > effectiveMaxImages) {
       setImageError(
-        `Poți avea cel mult ${MAX_LISTING_IMAGES} fotografii per anunț. Elimină din fotografiile selectate sau șterge din cele curente.`
+        `Poți avea cel mult ${effectiveMaxImages} fotografii per anunț. Elimină din fotografiile selectate sau șterge din cele curente.`
       );
       return;
     }
@@ -295,7 +310,7 @@ export function ListingForm({
             </h2>
           </div>
           <span className="text-[11px] text-ink-muted shrink-0">
-            JPG, PNG, WEBP · max {MAX_LISTING_IMAGES}
+            JPG, PNG, WEBP · max {effectiveMaxImages}
           </span>
         </div>
 
@@ -397,7 +412,7 @@ export function ListingForm({
                   : "Încarcă fotografii din dispozitiv"}
               </p>
               <p className="text-[11px] text-ink-muted leading-tight mt-0.5">
-                Până la {MAX_LISTING_IMAGES} imagini, max 5 MB fiecare
+                Până la {effectiveMaxImages} imagini, max 5 MB fiecare
               </p>
             </div>
             <input
@@ -651,6 +666,7 @@ export function ListingForm({
               name="deposit_ron"
               type="number"
               min={0}
+              max={effectiveMaxDepositRon}
               step="10"
               defaultValue={initialListing?.deposit_ron ?? 0}
               placeholder="0 (fără)"

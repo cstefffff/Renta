@@ -20,6 +20,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { getActiveTaxonomy } from "@/lib/taxonomy/server";
 import { getMyFullProfile, signOutAction } from "@/app/actions/auth";
 import { getMyListingsAction } from "@/app/actions/listings";
+import { getMyMarketingOptInAction } from "@/app/actions/marketing";
 import {
   ProfileForm,
   type ProfileData,
@@ -72,10 +73,11 @@ export default async function ProfilPage({
     );
   }
 
-  const [fullProfile, myListings, taxonomy] = await Promise.all([
+  const [fullProfile, myListings, taxonomy, marketingPref] = await Promise.all([
     getMyFullProfile(),
     getMyListingsAction(),
     getActiveTaxonomy(),
+    getMyMarketingOptInAction(),
   ]);
 
   if (!fullProfile) {
@@ -514,7 +516,7 @@ export default async function ProfilPage({
       </div>
 
       {/* 4. CONTROLUL DATELOR TALE (Compact, pe toată lățimea, în partea de jos) */}
-      <GdprPrivacyPanel />
+      <GdprPrivacyPanel initialMarketingOptIn={marketingPref.optIn} />
     </div>
   );
 }

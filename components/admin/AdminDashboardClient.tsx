@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -8,6 +8,7 @@ import {
   Archive,
   ArrowRight,
   BadgeCheck,
+  Ban,
   Building2,
   CalendarCheck,
   Check,
@@ -21,6 +22,7 @@ import {
   Info,
   LayoutDashboard,
   MapPin,
+  Megaphone,
   Package,
   PauseCircle,
   Pencil,
@@ -31,8 +33,10 @@ import {
   ScrollText,
   Search,
   Send,
+  Settings,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Star,
   Tags,
   Trash2,
@@ -44,25 +48,36 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  adminBulkModerateListingsAction,
   adminDeleteCategoryAction,
   adminDeleteCityAction,
+  adminDeleteListingAction,
   adminForceBookingStatusAction,
   adminModerateListingAction,
   adminResolveDisputeAction,
   adminSaveCategoryAction,
   adminSaveCityAction,
   adminSendSystemNotificationAction,
+  adminSetListingFeaturedAction,
   adminSetUserRoleAction,
+  adminUpdateInvoiceEFacturaAction,
   adminVerifyCompanyAction,
 } from "@/app/actions/admin";
+import { AdminSettingsTab } from "./AdminSettingsTab";
+import { AdminMarketingTab } from "./AdminMarketingTab";
+import { AdminUserBanPanel } from "./AdminUserBanPanel";
+import { AdminListingEditModal } from "./AdminListingEditModal";
 import {
   AVAILABLE_CATEGORY_ICON_KEYS,
   type CategoryIconKey,
 } from "@/lib/constants/categories";
 import { getCategoryIconComponent } from "@/lib/constants/category-icons";
 import type {
+  AdminBookingRow,
   AdminBreakdownItem,
   AdminDashboardData,
+  AdminListingRow,
+  AdminMarketingData,
   BookingStatus,
   DepositStatus,
   DisputeReason,
@@ -95,6 +110,7 @@ import type {
  */
 interface AdminDashboardClientProps {
   initialData: AdminDashboardData;
+  marketingData: AdminMarketingData;
 }
 
 type AdminTab =
@@ -104,10 +120,18 @@ type AdminTab =
   | "bookings"
   | "moderation"
   | "taxonomy"
-  | "audit";
+  | "audit"
+  | "settings"
+  | "marketing";
 
-type UserFilterSegment = "all" | "individual" | "company" | "admins";
+type UserFilterSegment =
+  | "all"
+  | "individual"
+  | "company"
+  | "admins"
+  | "banned";
 type ListingFilterStatus = "all" | ListingStatus;
+type BookingFilterStatus = "all" | BookingStatus;
 
 const DISPUTE_REASON_LABELS: Record<DisputeReason, string> = {
   damage: "Deteriorare obiect",
@@ -136,6 +160,10 @@ const DISPUTE_STATUS_META: Record<
   resolved_renter: {
     label: "Rambursată Chiriașului",
     badgeClass: "bg-sky-50 text-sky-700 border-sky-200",
+  },
+  resolved_partial: {
+    label: "Captură Parțială",
+    badgeClass: "bg-ochre/10 text-ochre border-ochre/30",
   },
   closed: {
     label: "Închisă",
@@ -426,6 +454,7 @@ function BreakdownChartCard({
 
 export function AdminDashboardClient({
   initialData,
+  marketingData,
 }: AdminDashboardClientProps) {
   const router = useRouter();
   const [data, setData] = useState<AdminDashboardData>(initialData);
@@ -440,13 +469,54 @@ export function AdminDashboardClient({
   // Stări de filtrare per tab
   const [userSearch, setUserSearch] = useState("");
   const [userSegment, setUserSegment] = useState<UserFilterSegment>("all");
+  // ID-ul utilizatorului pentru care este deschis inline panoul de suspendare/deblocare
+  const [banTargetUserId, setBanTargetUserId] = useState<string | null>(null);
 
   const [listingSearch, setListingSearch] = useState("");
   const [listingStatusFilter, setListingStatusFilter] =
     useState<ListingFilterStatus>("all");
+  const [listingCategoryFilter, setListingCategoryFilter] =
+    useState<string>("all");
+  const [listingCityFilter, setListingCityFilter] = useState<string>("all");
+  const [listingFeaturedOnly, setListingFeaturedOnly] = useState(false);
+
+  // Multi-select & Bulk Actions pe tab-ul Anunțuri (M18.5)
+  const [selectedListingIds, setSelectedListingIds] = useState<string[]>([]);
+  const [bulkNotes, setBulkNotes] = useState("");
+  const [bulkNotifyOwners, setBulkNotifyOwners] = useState(true);
+
+  // Modal de editare rapidă & mini-confirmare inline pentru ștergere anunț
+  const [editingListing, setEditingListing] = useState<AdminListingRow | null>(
+    null
+  );
+  const [deleteListingTargetId, setDeleteListingTargetId] = useState<
+    string | null
+  >(null);
+  const [deleteListingReason, setDeleteListingReason] = useState("");
 
   const [bookingSearch, setBookingSearch] = useState("");
+  const [bookingStatusFilter, setBookingStatusFilter] =
+    useState<BookingFilterStatus>("all");
+
+  // Stare pentru panoul inline de intervenție pe rezervare (motiv real + refund/eliberare garanție)
+  const [bookingActionTarget, setBookingActionTarget] = useState<{
+    booking: AdminBookingRow;
+    targetStatus: "completed" | "cancelled";
+  } | null>(null);
+  const [bookingActionNotes, setBookingActionNotes] = useState("");
+  const [bookingActionRefund, setBookingActionRefund] = useState(false);
+
+  // Stare pentru soluționarea parțială a disputelor (`resolved_partial`)
+  const [openPartialDisputeId, setOpenPartialDisputeId] = useState<
+    string | null
+  >(null);
+  const [partialDisputeAmounts, setPartialDisputeAmounts] = useState<
+    Record<string, string>
+  >({});
+
   const [auditSearch, setAuditSearch] = useState("");
+  const [auditActionFilter, setAuditActionFilter] = useState("all");
+  const [auditTargetFilter, setAuditTargetFilter] = useState("all");
 
   // Stare pentru panoul inline de trimitere notificare oficială către un utilizator
   const [notifyTarget, setNotifyTarget] = useState<{
@@ -466,6 +536,7 @@ export function AdminDashboardClient({
   const [catSlugManual, setCatSlugManual] = useState(false);
   const [catDescription, setCatDescription] = useState("");
   const [catSortOrder, setCatSortOrder] = useState("90");
+  const [catCommissionRate, setCatCommissionRate] = useState("");
   const [catIconKey, setCatIconKey] = useState<CategoryIconKey>("package");
   const [catIsActive, setCatIsActive] = useState(true);
   const [confirmDeleteCatId, setConfirmDeleteCatId] = useState<string | null>(
@@ -487,6 +558,12 @@ export function AdminDashboardClient({
     setData(initialData);
   }, [initialData]);
 
+  // Curățăm automat selecția Bulk dacă un anunț a fost șters după refresh
+  useEffect(() => {
+    const validIds = new Set((initialData.allListings ?? []).map((l) => l.id));
+    setSelectedListingIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [initialData.allListings]);
+
   const {
     kpis,
     users = [],
@@ -501,11 +578,29 @@ export function AdminDashboardClient({
     auditLogs = [],
     categories = [],
     cities = [],
+    platformSettings,
     migrationMissing,
     taxonomyMigrationMissing,
+    migration011Missing,
   } = data;
 
+  const defaultCommissionPct =
+    platformSettings?.default_commission_rate_pct ?? 10;
+
   const openModerationCount = kpis.openDisputes + kpis.openReports;
+
+  const bannedUsersCount = useMemo(
+    () => users.filter((u) => u.is_currently_banned).length,
+    [users]
+  );
+
+  const categoryLabelBySlug = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const cat of categories) {
+      map.set(cat.slug, cat.label);
+    }
+    return map;
+  }, [categories]);
 
   // --- Liste filtrate cu `useMemo` ---
   const filteredUsers = useMemo(() => {
@@ -524,12 +619,16 @@ export function AdminDashboardClient({
       ) {
         return false;
       }
+      if (userSegment === "banned" && !u.is_currently_banned) {
+        return false;
+      }
       if (!q) return true;
       const haystack = [
         u.display_name,
         u.company_name ?? "",
         u.city,
         u.company_cui ?? "",
+        u.phone ?? "",
         u.role,
       ]
         .join(" ")
@@ -547,24 +646,55 @@ export function AdminDashboardClient({
       ) {
         return false;
       }
+      if (
+        listingCategoryFilter !== "all" &&
+        item.category !== listingCategoryFilter
+      ) {
+        return false;
+      }
+      if (listingCityFilter !== "all" && item.city !== listingCityFilter) {
+        return false;
+      }
+      if (listingFeaturedOnly && !item.is_featured) {
+        return false;
+      }
       if (!q) return true;
       const haystack = [
         item.title,
         item.catalog_code,
         item.city,
         item.category,
+        categoryLabelBySlug.get(item.category) ?? "",
         item.owner_name,
       ]
         .join(" ")
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [allListings, listingSearch, listingStatusFilter]);
+  }, [
+    allListings,
+    listingSearch,
+    listingStatusFilter,
+    listingCategoryFilter,
+    listingCityFilter,
+    listingFeaturedOnly,
+    categoryLabelBySlug,
+  ]);
+
+  const allFilteredSelected =
+    filteredListings.length > 0 &&
+    filteredListings.every((item) => selectedListingIds.includes(item.id));
 
   const filteredBookings = useMemo(() => {
     const q = bookingSearch.trim().toLowerCase();
-    if (!q) return allBookings;
     return allBookings.filter((b) => {
+      if (
+        bookingStatusFilter !== "all" &&
+        b.status !== bookingStatusFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
       const haystack = [
         b.booking_code,
         b.listing_title,
@@ -577,40 +707,94 @@ export function AdminDashboardClient({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [allBookings, bookingSearch]);
+  }, [allBookings, bookingSearch, bookingStatusFilter]);
+
+  const auditActionOptions = useMemo(() => {
+    const unique = new Set<string>();
+    for (const log of auditLogs) {
+      if (log.action) unique.add(log.action);
+    }
+    return Array.from(unique).sort((a, b) => a.localeCompare(b));
+  }, [auditLogs]);
+
+  const auditTargetOptions = useMemo(() => {
+    const unique = new Set<string>();
+    for (const log of auditLogs) {
+      if (log.target_type) unique.add(log.target_type);
+    }
+    return Array.from(unique).sort((a, b) => a.localeCompare(b));
+  }, [auditLogs]);
 
   const filteredAuditLogs = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
-    if (!q) return auditLogs;
     return auditLogs.filter((log) => {
+      if (auditActionFilter !== "all" && log.action !== auditActionFilter) {
+        return false;
+      }
+      if (
+        auditTargetFilter !== "all" &&
+        log.target_type !== auditTargetFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
       const haystack = [
         log.action,
         log.target_type,
         log.target_id,
         log.admin_id,
+        log.admin_name ?? "",
         JSON.stringify(log.details ?? {}),
       ]
         .join(" ")
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [auditLogs, auditSearch]);
+  }, [auditLogs, auditSearch, auditActionFilter, auditTargetFilter]);
 
-  // --- Handler 1: Rezolvare Dispută ---
+  // --- Handler 1: Rezolvare Dispută (inclusiv reținere parțială garanție) ---
   async function handleResolveDispute(
     disputeId: string,
-    resolution: "resolved_owner" | "resolved_renter" | "closed"
+    resolution:
+      | "resolved_owner"
+      | "resolved_renter"
+      | "resolved_partial"
+      | "closed",
+    capturedAmountRon?: number | null
   ) {
+    if (resolution === "resolved_partial") {
+      if (
+        capturedAmountRon === null ||
+        capturedAmountRon === undefined ||
+        !Number.isFinite(capturedAmountRon) ||
+        capturedAmountRon <= 0
+      ) {
+        setFeedback({
+          type: "error",
+          text: "Introdu o sumă validă (mai mare decât 0 RON) pentru reținerea parțială din garanție.",
+        });
+        return;
+      }
+    }
+
     setBusyKey(`dispute:${disputeId}:${resolution}`);
     setFeedback(null);
     try {
       const notes = disputeNotes[disputeId]?.trim() || undefined;
-      const res = await adminResolveDisputeAction(disputeId, resolution, notes);
+      const res = await adminResolveDisputeAction(
+        disputeId,
+        resolution,
+        notes,
+        resolution === "resolved_partial" ? capturedAmountRon : null
+      );
       if (res.success || res.ok) {
         setFeedback({
           type: "success",
           text: res.message || "Disputa a fost actualizată cu succes.",
         });
+        if (openPartialDisputeId === disputeId) {
+          setOpenPartialDisputeId(null);
+        }
         router.refresh();
       } else {
         setFeedback({
@@ -712,6 +896,146 @@ export function AdminDashboardClient({
     }
   }
 
+  // --- Handler 3.B: Toggle 1-Click Promovat (Featured) pe un anunț ---
+  async function handleToggleListingFeatured(item: AdminListingRow) {
+    setBusyKey(`listing:${item.id}:featured`);
+    setFeedback(null);
+    try {
+      const res = await adminSetListingFeaturedAction({
+        listingId: item.id,
+        isFeatured: !item.is_featured,
+      });
+      if (res.success || res.ok) {
+        setFeedback({
+          type: "success",
+          text:
+            res.message ||
+            (!item.is_featured
+              ? `Anunțul ${item.catalog_code} a fost marcat ca Promovat.`
+              : `Promovarea a fost eliminată de pe ${item.catalog_code}.`),
+        });
+        router.refresh();
+      } else {
+        setFeedback({
+          type: "error",
+          text:
+            res.error ||
+            res.message ||
+            "Nu am putut actualiza statusul de promovare al anunțului.",
+        });
+      }
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "A apărut o eroare neașteptată la actualizarea promovării.",
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  // --- Handler 3.C: Moderare în masă (Bulk Actions) pentru anunțurile selectate ---
+  function toggleListingSelection(listingId: string) {
+    setSelectedListingIds((prev) =>
+      prev.includes(listingId)
+        ? prev.filter((id) => id !== listingId)
+        : [...prev, listingId]
+    );
+  }
+
+  function toggleSelectAllFilteredListings() {
+    if (allFilteredSelected) {
+      const filteredSet = new Set(filteredListings.map((l) => l.id));
+      setSelectedListingIds((prev) => prev.filter((id) => !filteredSet.has(id)));
+    } else {
+      setSelectedListingIds((prev) => {
+        const merged = new Set(prev);
+        for (const l of filteredListings) {
+          merged.add(l.id);
+        }
+        return Array.from(merged);
+      });
+    }
+  }
+
+  async function handleBulkModerateListings(newStatus: ListingStatus) {
+    if (selectedListingIds.length === 0) return;
+
+    setBusyKey(`bulk:${newStatus}`);
+    setFeedback(null);
+    try {
+      const res = await adminBulkModerateListingsAction({
+        listingIds: selectedListingIds,
+        newStatus,
+        notes: bulkNotes.trim() || undefined,
+        notifyOwners: bulkNotifyOwners,
+      });
+
+      if (res.success || res.ok) {
+        setFeedback({
+          type: "success",
+          text:
+            res.message ||
+            `Acțiunea în masă a fost aplicată pe ${selectedListingIds.length} anunțuri.`,
+        });
+        setSelectedListingIds([]);
+        setBulkNotes("");
+        router.refresh();
+      } else {
+        setFeedback({
+          type: "error",
+          text:
+            res.error ||
+            res.message ||
+            "Nu am putut aplica acțiunea în masă asupra anunțurilor selectate.",
+        });
+      }
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "A apărut o eroare neașteptată la moderarea în masă.",
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  // --- Handler 3.D: Ștergere / Arhivare securizată anunț cu motiv ---
+  async function handleDeleteListing(listingId: string) {
+    setBusyKey(`listing:${listingId}:delete`);
+    setFeedback(null);
+    try {
+      const res = await adminDeleteListingAction({
+        listingId,
+        reason: deleteListingReason.trim() || null,
+      });
+
+      if (res.success || res.ok) {
+        setFeedback({
+          type: "success",
+          text: res.message || "Anunțul a fost procesat cu succes.",
+        });
+        setDeleteListingTargetId(null);
+        setDeleteListingReason("");
+        setSelectedListingIds((prev) => prev.filter((id) => id !== listingId));
+        router.refresh();
+      } else {
+        setFeedback({
+          type: "error",
+          text:
+            res.error || res.message || "Nu am putut șterge anunțul selectat.",
+        });
+      }
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "A apărut o eroare neașteptată la ștergerea anunțului.",
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
   // --- Handler 4: Schimbare Rol Utilizator ---
   async function handleSetUserRole(targetUserId: string, newRole: UserRole) {
     setBusyKey(`role:${targetUserId}`);
@@ -801,25 +1125,51 @@ export function AdminDashboardClient({
     }
   }
 
-  // --- Handler 6: Intervenție Admin Status Rezervare ---
-  async function handleForceBookingStatus(
-    bookingId: string,
-    newStatus: BookingStatus,
-    notes: string
+  // --- Handler 6: Intervenție Admin Status Rezervare (motiv real + refund/garanție) ---
+  function openBookingIntervention(
+    booking: AdminBookingRow,
+    targetStatus: "completed" | "cancelled"
   ) {
-    setBusyKey(`booking:${bookingId}:${newStatus}`);
+    setBookingActionTarget({ booking, targetStatus });
+    setBookingActionNotes("");
+    const hasEscrowOrDeposit =
+      booking.payment_status === "paid" ||
+      booking.payment_status === "authorized" ||
+      booking.deposit_status === "held";
+    setBookingActionRefund(targetStatus === "cancelled" && hasEscrowOrDeposit);
+  }
+
+  async function handleForceBookingStatus(e: React.FormEvent) {
+    e.preventDefault();
+    if (!bookingActionTarget) return;
+
+    const { booking, targetStatus } = bookingActionTarget;
+    const cleanNotes = bookingActionNotes.trim();
+    if (cleanNotes.length < 3) {
+      setFeedback({
+        type: "error",
+        text: "Te rugăm să introduci un motiv clar (min. 3 caractere) pentru jurnalul de audit.",
+      });
+      return;
+    }
+
+    setBusyKey(`booking:${booking.id}:${targetStatus}`);
     setFeedback(null);
     try {
       const res = await adminForceBookingStatusAction(
-        bookingId,
-        newStatus,
-        notes
+        booking.id,
+        targetStatus,
+        cleanNotes,
+        bookingActionRefund
       );
       if (res.success || res.ok) {
         setFeedback({
           type: "success",
           text: res.message || "Statusul rezervării a fost actualizat.",
         });
+        setBookingActionTarget(null);
+        setBookingActionNotes("");
+        setBookingActionRefund(false);
         router.refresh();
       } else {
         setFeedback({
@@ -840,7 +1190,46 @@ export function AdminDashboardClient({
     }
   }
 
-  // --- Handlere Taxonomie Dinamică (v1.5.0): Categorii & Orașe ---
+  // --- Handler 6b: Actualizare status RO e-Factura ---
+  async function handleUpdateInvoiceEFactura(
+    invoiceId: string,
+    efacturaStatus: EFacturaStatus
+  ) {
+    setBusyKey(`efactura:${invoiceId}`);
+    setFeedback(null);
+    try {
+      const res = await adminUpdateInvoiceEFacturaAction({
+        invoiceId,
+        efacturaStatus,
+      });
+      if (res.success || res.ok) {
+        setFeedback({
+          type: "success",
+          text:
+            res.message ||
+            "Statusul RO e-Factura al facturii a fost actualizat.",
+        });
+        router.refresh();
+      } else {
+        setFeedback({
+          type: "error",
+          text:
+            res.error ||
+            res.message ||
+            "Nu am putut actualiza statusul RO e-Factura.",
+        });
+      }
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "A apărut o eroare neașteptată la actualizarea statusului RO e-Factura.",
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  // --- Handlere Taxonomie Dinamică (v1.5.0 & Faza 18): Categorii & Orașe ---
   function resetCategoryForm() {
     setEditingCategoryId(null);
     setCatLabel("");
@@ -848,6 +1237,7 @@ export function AdminDashboardClient({
     setCatSlugManual(false);
     setCatDescription("");
     setCatSortOrder("90");
+    setCatCommissionRate("");
     setCatIconKey("package");
     setCatIsActive(true);
   }
@@ -859,6 +1249,11 @@ export function AdminDashboardClient({
     setCatSlugManual(true);
     setCatDescription(cat.description ?? "");
     setCatSortOrder(String(cat.sort_order ?? 90));
+    setCatCommissionRate(
+      cat.commission_rate_pct !== null && cat.commission_rate_pct !== undefined
+        ? String(cat.commission_rate_pct)
+        : ""
+    );
     const validIcon = AVAILABLE_CATEGORY_ICON_KEYS.some(
       (item) => item.key === cat.icon_key
     )
@@ -890,6 +1285,20 @@ export function AdminDashboardClient({
       return;
     }
 
+    let parsedCommission: number | null = null;
+    const rawCommission = catCommissionRate.trim();
+    if (rawCommission !== "") {
+      const numVal = Number(rawCommission);
+      if (!Number.isFinite(numVal) || numVal < 0 || numVal > 50) {
+        setFeedback({
+          type: "error",
+          text: "Comisionul categoriei trebuie să fie între 0% și 50% (sau lăsat gol pentru implicit).",
+        });
+        return;
+      }
+      parsedCommission = numVal;
+    }
+
     setBusyKey(editingCategoryId ? `cat:save:${editingCategoryId}` : "cat:create");
     setFeedback(null);
     try {
@@ -902,6 +1311,7 @@ export function AdminDashboardClient({
         icon_key: catIconKey,
         sort_order: Number.isFinite(parsedOrder) ? parsedOrder : 90,
         is_active: catIsActive,
+        commission_rate_pct: parsedCommission,
       });
 
       if (res.success || res.ok) {
@@ -946,6 +1356,7 @@ export function AdminDashboardClient({
         icon_key: cat.icon_key,
         sort_order: cat.sort_order,
         is_active: !cat.is_active,
+        commission_rate_pct: cat.commission_rate_pct,
       });
 
       if (res.success || res.ok) {
@@ -1157,6 +1568,7 @@ export function AdminDashboardClient({
         "Oras",
         "Telefon Verificat",
         "KYB Verificat",
+        "Suspendat",
         "Anunturi",
         "Rating Mediu",
         "Nr Recenzii",
@@ -1172,6 +1584,7 @@ export function AdminDashboardClient({
         u.city,
         u.phone_verified ? "Da" : "Nu",
         u.kyb_verified ? "Da" : "Nu",
+        u.is_currently_banned ? "Da" : "Nu",
         u.listings_count,
         u.rating_avg !== null ? u.rating_avg.toFixed(2) : "",
         u.rating_count,
@@ -1225,7 +1638,8 @@ export function AdminDashboardClient({
         "Data Final",
         "Zile",
         "Total (RON)",
-        "Comision 10% (RON)",
+        "Comision (RON)",
+        "Rata Comision (%)",
         "Status Rezervare",
         "Status Plata",
         "Status Garantie",
@@ -1242,6 +1656,7 @@ export function AdminDashboardClient({
         b.total_days,
         b.total_price_ron,
         b.platform_fee_ron,
+        b.commission_rate_pct ?? defaultCommissionPct,
         BOOKING_STATUS_META[b.status]?.label ?? b.status,
         b.payment_status
           ? PAYMENT_STATUS_META[b.payment_status]?.label ?? b.payment_status
@@ -1250,6 +1665,62 @@ export function AdminDashboardClient({
           ? DEPOSIT_STATUS_LABELS[b.deposit_status] ?? b.deposit_status
           : "—",
         formatDateTimeRo(b.created_at),
+      ])
+    );
+  }
+
+  function handleExportInvoicesCsv() {
+    exportRowsToCsv(
+      `renta-facturi-${todayStamp()}.csv`,
+      [
+        "Nr. Factura",
+        "Client",
+        "CUI Client",
+        "Subtotal (RON)",
+        "Cota TVA (%)",
+        "TVA (RON)",
+        "Total (RON)",
+        "Moneda",
+        "Status RO e-Factura",
+        "Emisa La",
+      ],
+      invoices.map((inv) => [
+        inv.invoice_number,
+        inv.client_name,
+        inv.client_cui || "Persoana Fizica",
+        inv.subtotal_ron,
+        inv.vat_rate,
+        inv.vat_amount_ron,
+        inv.total_ron,
+        inv.currency,
+        EFACTURA_STATUS_META[inv.efactura_status]?.label ?? inv.efactura_status,
+        formatDateTimeRo(inv.issued_at),
+      ])
+    );
+  }
+
+  function handleExportAuditCsv() {
+    exportRowsToCsv(
+      `renta-audit-log-${todayStamp()}.csv`,
+      [
+        "Data & Ora",
+        "Administrator",
+        "Admin ID",
+        "Actiune",
+        "Tip Tinta",
+        "ID Tinta",
+        "Detalii",
+      ],
+      filteredAuditLogs.map((log) => [
+        formatDateTimeRo(log.created_at),
+        log.admin_name || `Admin ${log.admin_id.slice(0, 8)}`,
+        log.admin_id,
+        log.action,
+        log.target_type,
+        log.target_id,
+        log.details && Object.keys(log.details).length > 0
+          ? JSON.stringify(log.details)
+          : "",
       ])
     );
   }
@@ -1297,6 +1768,16 @@ export function AdminDashboardClient({
       id: "audit",
       label: `Audit Log (${auditLogs.length})`,
       icon: ScrollText,
+    },
+    {
+      id: "settings",
+      label: "Setări Platformă",
+      icon: Settings,
+    },
+    {
+      id: "marketing",
+      label: "Marketing",
+      icon: Megaphone,
     },
   ];
 
@@ -1395,6 +1876,33 @@ export function AdminDashboardClient({
         </div>
       )}
 
+      {/* Banner discret dacă Migrația 011 (Faza 18 — Super-Admin Control) lipsește */}
+      {migration011Missing && (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 sm:p-5 space-y-2">
+          <div className="flex items-center gap-2 text-amber-900 font-display font-bold text-sm">
+            <Info
+              className="w-4 h-4 shrink-0 text-amber-700"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <span>
+              Funcțiile avansate Super-Admin (Faza 18) rulează în mod de
+              compatibilitate
+            </span>
+          </div>
+          <p className="text-xs text-amber-900/90 leading-relaxed">
+            Pentru a activa setările globale ale platformei, comisionul variabil
+            per categorie, rambursările automate, reținerea parțială a garanției
+            și statusul RO e-Factura, rulează{" "}
+            <code className="font-mono font-semibold bg-white/80 px-1.5 py-0.5 rounded border border-amber-200 break-all">
+              supabase/migrations/011_admin_full_control.sql
+            </code>{" "}
+            în <strong>Supabase SQL Editor</strong>. Celelalte funcții rămân
+            disponibile.
+          </p>
+        </div>
+      )}
+
       {/* Banner feedback acțiuni */}
       {feedback && (
         <div
@@ -1432,7 +1940,7 @@ export function AdminDashboardClient({
         </div>
       )}
 
-      {/* Container Principal cu 7 Tab-uri */}
+      {/* Container Principal cu 8 Tab-uri */}
       <div className="bg-white border border-slate-200/90 rounded-2xl shadow-sm overflow-hidden">
         {/* Bara de navigare Tab-uri — scroll orizontal curat pe mobil, wrap pe desktop */}
         <div
@@ -1479,7 +1987,7 @@ export function AdminDashboardClient({
             <div className="space-y-6">
               {/* 8 Carduri KPI (2 coloane compacte pe mobil, 4 coloane pe desktop lg) */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                {/* KPI 1: GMV Total & Comisioane (10%) */}
+                {/* KPI 1: GMV Total & Comisioane (variabil) */}
                 <div className="min-w-0 bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-5 shadow-sm space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-medium text-ink-muted truncate">
@@ -1500,7 +2008,10 @@ export function AdminDashboardClient({
                     </span>
                   </div>
                   <div className="text-xs text-ink-muted flex flex-wrap items-center justify-between gap-1 pt-2 border-t border-slate-100">
-                    <span>Comisioane RentA (10%)</span>
+                    <span>
+                      Comisioane RentA (variabil &middot; implicit{" "}
+                      {defaultCommissionPct}%)
+                    </span>
                     <strong className="font-mono text-ochre font-semibold">
                       {formatRon(kpis.totalCommissionRon)} RON
                     </strong>
@@ -1824,6 +2335,13 @@ export function AdminDashboardClient({
                         { id: "individual", label: "Personal" },
                         { id: "company", label: "Business" },
                         { id: "admins", label: "Admini" },
+                        {
+                          id: "banned",
+                          label:
+                            bannedUsersCount > 0
+                              ? `Suspendați (${bannedUsersCount})`
+                              : "Suspendați",
+                        },
                       ] as const
                     ).map((seg) => (
                       <button
@@ -1832,8 +2350,12 @@ export function AdminDashboardClient({
                         onClick={() => setUserSegment(seg.id)}
                         className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 whitespace-nowrap ${
                           userSegment === seg.id
-                            ? "bg-white text-ink shadow-xs"
-                            : "text-ink-muted hover:text-ink"
+                            ? seg.id === "banned"
+                              ? "bg-rose-600 text-white shadow-xs"
+                              : "bg-white text-ink shadow-xs"
+                            : seg.id === "banned" && bannedUsersCount > 0
+                              ? "text-rose-700 hover:bg-rose-50"
+                              : "text-ink-muted hover:text-ink"
                         }`}
                       >
                         {seg.label}
@@ -1972,210 +2494,316 @@ export function AdminDashboardClient({
                         const isBusiness = u.account_type === "company";
                         const isRoleBusy = busyKey === `role:${u.id}`;
                         const isKybBusy = busyKey === `company:${u.id}`;
+                        const canManageBan = !isSelf && u.role !== "admin";
+                        const isBanOpen = banTargetUserId === u.id;
+                        const banTooltip = u.is_currently_banned
+                          ? [
+                              u.banned_reason
+                                ? `Motiv: ${u.banned_reason}`
+                                : "Cont suspendat",
+                              u.banned_until
+                                ? `Expiră: ${formatDateTimeRo(u.banned_until)}`
+                                : "Suspendare permanentă",
+                            ].join(" • ")
+                          : undefined;
 
                         return (
-                          <tr key={u.id} className="hover:bg-slate-50/70">
-                            <td className="py-3 px-3.5">
-                              <div className="flex items-start gap-2.5">
-                                <span
-                                  className={`p-1.5 rounded-lg shrink-0 mt-0.5 ${
-                                    isBusiness
-                                      ? "bg-ochre-light text-ochre"
-                                      : "bg-slate-100 text-ink-muted"
-                                  }`}
-                                >
-                                  {isBusiness ? (
-                                    <Building2
-                                      className="w-3.5 h-3.5"
-                                      strokeWidth={1.8}
-                                      aria-hidden="true"
-                                    />
-                                  ) : (
-                                    <User
-                                      className="w-3.5 h-3.5"
-                                      strokeWidth={1.8}
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="font-semibold text-ink truncate max-w-[220px]">
-                                    {u.company_name || u.display_name}
-                                    {isSelf && (
-                                      <span className="ml-1.5 font-mono text-[10px] px-1.5 py-0.5 rounded bg-ochre-light text-ochre">
-                                        TU
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted mt-0.5">
-                                    <span>
-                                      {isBusiness ? "Business" : "Personal"}
-                                    </span>
-                                    {u.company_cui && (
-                                      <span className="font-mono text-[10px] bg-slate-100 px-1.5 py-0.5 rounded">
-                                        CUI: {u.company_cui}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-
-                            <td className="py-3 px-3 whitespace-nowrap text-ink-muted">
-                              <span className="inline-flex items-center gap-1">
-                                <MapPin
-                                  className="w-3.5 h-3.5 shrink-0"
-                                  strokeWidth={1.8}
-                                  aria-hidden="true"
-                                />
-                                <span>{u.city || "—"}</span>
-                              </span>
-                            </td>
-
-                            <td className="py-3 px-3 whitespace-nowrap">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span
-                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
-                                    u.phone_verified
-                                      ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                                      : "bg-slate-50 border-slate-200 text-ink-muted"
-                                  }`}
-                                >
-                                  <Phone
-                                    className="w-3 h-3 shrink-0"
-                                    strokeWidth={1.8}
-                                    aria-hidden="true"
-                                  />
-                                  <span>
-                                    {u.phone_verified ? "Tel OK" : "Fără tel"}
-                                  </span>
-                                </span>
-
-                                {isBusiness && (
+                          <Fragment key={u.id}>
+                            <tr
+                              className={`hover:bg-slate-50/70 ${
+                                u.is_currently_banned ? "bg-rose-50/25" : ""
+                              }`}
+                            >
+                              <td className="py-3 px-3.5">
+                                <div className="flex items-start gap-2.5">
                                   <span
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
-                                      u.kyb_verified
-                                        ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                                        : "bg-amber-50 border-amber-200 text-amber-700"
+                                    className={`p-1.5 rounded-lg shrink-0 mt-0.5 ${
+                                      u.is_currently_banned
+                                        ? "bg-rose-100 text-rose-700"
+                                        : isBusiness
+                                          ? "bg-ochre-light text-ochre"
+                                          : "bg-slate-100 text-ink-muted"
                                     }`}
                                   >
-                                    {u.kyb_verified ? (
-                                      <BadgeCheck
-                                        className="w-3 h-3 shrink-0"
+                                    {isBusiness ? (
+                                      <Building2
+                                        className="w-3.5 h-3.5"
                                         strokeWidth={1.8}
                                         aria-hidden="true"
                                       />
                                     ) : (
-                                      <Clock
-                                        className="w-3 h-3 shrink-0"
+                                      <User
+                                        className="w-3.5 h-3.5"
                                         strokeWidth={1.8}
                                         aria-hidden="true"
                                       />
                                     )}
-                                    <span>
-                                      {u.kyb_verified ? "KYB OK" : "KYB Pending"}
-                                    </span>
                                   </span>
-                                )}
-                              </div>
-                            </td>
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5 font-semibold text-ink">
+                                      <span className="truncate max-w-[200px]">
+                                        {u.company_name || u.display_name}
+                                      </span>
+                                      {isSelf && (
+                                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-ochre-light text-ochre">
+                                          TU
+                                        </span>
+                                      )}
+                                      {u.is_currently_banned && (
+                                        <span
+                                          title={banTooltip}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-semibold"
+                                        >
+                                          <Ban
+                                            className="w-2.5 h-2.5 shrink-0"
+                                            strokeWidth={1.8}
+                                            aria-hidden="true"
+                                          />
+                                          <span>Suspendat</span>
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted mt-0.5">
+                                      <span>
+                                        {isBusiness ? "Business" : "Personal"}
+                                      </span>
+                                      {u.company_cui && (
+                                        <span className="font-mono text-[10px] bg-slate-100 text-ink px-1.5 py-0.5 rounded">
+                                          CUI: {u.company_cui}
+                                        </span>
+                                      )}
+                                      {u.is_currently_banned &&
+                                        u.banned_until && (
+                                          <span className="font-mono text-[10px] text-rose-700">
+                                            până la{" "}
+                                            {formatDateRo(u.banned_until)}
+                                          </span>
+                                        )}
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
 
-                            <td className="py-3 px-3 text-center font-mono font-semibold text-ink">
-                              {u.listings_count}
-                            </td>
-
-                            <td className="py-3 px-3 whitespace-nowrap">
-                              {u.rating_avg !== null ? (
-                                <span className="inline-flex items-center gap-1 font-mono text-ink font-semibold">
-                                  <Star
-                                    className="w-3.5 h-3.5 fill-amber-400 text-amber-500 shrink-0"
+                              <td className="py-3 px-3 whitespace-nowrap text-ink-muted">
+                                <span className="inline-flex items-center gap-1">
+                                  <MapPin
+                                    className="w-3.5 h-3.5 shrink-0"
                                     strokeWidth={1.8}
                                     aria-hidden="true"
                                   />
-                                  <span>{u.rating_avg.toFixed(1)}</span>
-                                  <span className="text-ink-muted font-normal">
-                                    ({u.rating_count})
-                                  </span>
+                                  <span>{u.city || "—"}</span>
                                 </span>
-                              ) : (
-                                <span className="text-ink-muted">—</span>
-                              )}
-                            </td>
+                              </td>
 
-                            <td className="py-3 px-3 whitespace-nowrap">
-                              <select
-                                aria-label={`Rol sistem pentru ${u.display_name}`}
-                                value={u.role}
-                                disabled={isSelf || isRoleBusy}
-                                onChange={(e) =>
-                                  handleSetUserRole(
-                                    u.id,
-                                    e.target.value as UserRole
-                                  )
-                                }
-                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-base sm:text-xs font-mono font-semibold text-ink focus:border-ochre focus:outline-none disabled:opacity-50"
-                              >
-                                <option value="user">user</option>
-                                <option value="moderator">moderator</option>
-                                <option value="admin">admin</option>
-                              </select>
-                            </td>
-
-                            <td className="py-3 px-3.5 whitespace-nowrap text-right">
-                              <div className="inline-flex items-center gap-1.5">
-                                <Link
-                                  href={`/admin/utilizatori/${u.id}`}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-ochre-light hover:border-ochre/30 text-ink hover:text-ochre text-[11px] font-semibold transition-colors"
-                                  title="Vizualizează contul 360° în mod Read-Only"
-                                >
-                                  <Eye
-                                    className="w-3 h-3 shrink-0"
-                                    strokeWidth={1.8}
-                                    aria-hidden="true"
-                                  />
-                                  <span>Vezi Cont</span>
-                                </Link>
-
-                                {isBusiness && (
-                                  <button
-                                    type="button"
-                                    disabled={isKybBusy}
-                                    onClick={() =>
-                                      handleVerifyCompany(u.id, !u.kyb_verified)
-                                    }
-                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors disabled:opacity-50 ${
-                                      u.kyb_verified
-                                        ? "border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700"
-                                        : "bg-ochre hover:bg-ochre-hover text-white"
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
+                                      u.phone_verified
+                                        ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                                        : "bg-slate-50 border-slate-200 text-ink-muted"
                                     }`}
                                   >
-                                    {isKybBusy
-                                      ? "..."
-                                      : u.kyb_verified
-                                        ? "Revocă KYB"
-                                        : "Aprobă KYB"}
-                                  </button>
+                                    <Phone
+                                      className="w-3 h-3 shrink-0"
+                                      strokeWidth={1.8}
+                                      aria-hidden="true"
+                                    />
+                                    <span>
+                                      {u.phone_verified ? "Tel OK" : "Fără tel"}
+                                    </span>
+                                  </span>
+
+                                  {isBusiness && (
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
+                                        u.kyb_verified
+                                          ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                                          : "bg-amber-50 border-amber-200 text-amber-700"
+                                      }`}
+                                    >
+                                      {u.kyb_verified ? (
+                                        <BadgeCheck
+                                          className="w-3 h-3 shrink-0"
+                                          strokeWidth={1.8}
+                                          aria-hidden="true"
+                                        />
+                                      ) : (
+                                        <Clock
+                                          className="w-3 h-3 shrink-0"
+                                          strokeWidth={1.8}
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                      <span>
+                                        {u.kyb_verified
+                                          ? "KYB OK"
+                                          : "KYB Pending"}
+                                      </span>
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-3 text-center font-mono font-semibold text-ink">
+                                {u.listings_count}
+                              </td>
+
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                {u.rating_avg !== null ? (
+                                  <span className="inline-flex items-center gap-1 font-mono text-ink font-semibold">
+                                    <Star
+                                      className="w-3.5 h-3.5 fill-amber-400 text-amber-500 shrink-0"
+                                      strokeWidth={1.8}
+                                      aria-hidden="true"
+                                    />
+                                    <span>{u.rating_avg.toFixed(1)}</span>
+                                    <span className="text-ink-muted font-normal">
+                                      ({u.rating_count})
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <span className="text-ink-muted">—</span>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setNotifyTarget({
-                                      id: u.id,
-                                      name: u.company_name || u.display_name,
-                                    })
+                              </td>
+
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                <select
+                                  aria-label={`Rol sistem pentru ${u.display_name}`}
+                                  value={u.role}
+                                  disabled={isSelf || isRoleBusy}
+                                  onChange={(e) =>
+                                    handleSetUserRole(
+                                      u.id,
+                                      e.target.value as UserRole
+                                    )
                                   }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-ink text-[11px] font-semibold transition-colors"
+                                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-base sm:text-xs font-mono font-semibold text-ink focus:border-ochre focus:outline-none disabled:opacity-50"
                                 >
-                                  <Send
-                                    className="w-3 h-3 shrink-0"
-                                    strokeWidth={1.8}
-                                    aria-hidden="true"
+                                  <option value="user">user</option>
+                                  <option value="moderator">moderator</option>
+                                  <option value="admin">admin</option>
+                                </select>
+                              </td>
+
+                              <td className="py-3 px-3.5 whitespace-nowrap text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <Link
+                                    href={`/admin/utilizatori/${u.id}`}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-ochre-light hover:border-ochre/30 text-ink hover:text-ochre text-[11px] font-semibold transition-colors"
+                                    title="Deschide Inspectorul 360° al contului"
+                                  >
+                                    <Eye
+                                      className="w-3 h-3 shrink-0"
+                                      strokeWidth={1.8}
+                                      aria-hidden="true"
+                                    />
+                                    <span>Vezi Cont</span>
+                                  </Link>
+
+                                  {isBusiness && (
+                                    <button
+                                      type="button"
+                                      disabled={isKybBusy}
+                                      onClick={() =>
+                                        handleVerifyCompany(
+                                          u.id,
+                                          !u.kyb_verified
+                                        )
+                                      }
+                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                                        u.kyb_verified
+                                          ? "border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700"
+                                          : "bg-ochre hover:bg-ochre-hover text-white"
+                                      }`}
+                                    >
+                                      {isKybBusy
+                                        ? "..."
+                                        : u.kyb_verified
+                                          ? "Revocă KYB"
+                                          : "Aprobă KYB"}
+                                    </button>
+                                  )}
+
+                                  {canManageBan && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setBanTargetUserId(
+                                          isBanOpen ? null : u.id
+                                        )
+                                      }
+                                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                                        u.is_currently_banned
+                                          ? "border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700"
+                                          : isBanOpen
+                                            ? "border-rose-600 bg-rose-600 text-white"
+                                            : "border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700"
+                                      }`}
+                                    >
+                                      <Ban
+                                        className="w-3 h-3 shrink-0"
+                                        strokeWidth={1.8}
+                                        aria-hidden="true"
+                                      />
+                                      <span>
+                                        {u.is_currently_banned
+                                          ? "Deblochează"
+                                          : "Suspendă"}
+                                      </span>
+                                    </button>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setNotifyTarget({
+                                        id: u.id,
+                                        name: u.company_name || u.display_name,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-ink text-[11px] font-semibold transition-colors"
+                                  >
+                                    <Send
+                                      className="w-3 h-3 shrink-0"
+                                      strokeWidth={1.8}
+                                      aria-hidden="true"
+                                    />
+                                    <span>Notifică</span>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+
+                            {/* Panou inline reutilizabil pentru suspendare / ridicare suspendare */}
+                            {isBanOpen && canManageBan && (
+                              <tr className="bg-slate-50/70">
+                                <td colSpan={7} className="p-3.5">
+                                  <AdminUserBanPanel
+                                    userId={u.id}
+                                    userName={u.company_name || u.display_name}
+                                    isCurrentlyBanned={u.is_currently_banned}
+                                    bannedReason={u.banned_reason}
+                                    bannedUntil={u.banned_until}
+                                    bannedAt={u.banned_at}
+                                    compact
+                                    onClose={() => setBanTargetUserId(null)}
+                                    onSuccess={(msg) => {
+                                      setFeedback({
+                                        type: "success",
+                                        text: msg,
+                                      });
+                                      setBanTargetUserId(null);
+                                      router.refresh();
+                                    }}
+                                    onError={(msg) =>
+                                      setFeedback({ type: "error", text: msg })
+                                    }
                                   />
-                                  <span>Notifică</span>
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
                         );
                       })}
                     </tbody>
@@ -2187,65 +2815,250 @@ export function AdminDashboardClient({
           )}
 
           {/* ==============================================================
-              TAB 3: ANUNȚURI (Căutare, Filtru Status, 1-Click Moderare, CSV)
+              TAB 3: ANUNȚURI (Filtre, Bulk Actions, Featured, Editare, Ștergere)
               ============================================================== */}
           {activeTab === "listings" && (
             <div className="space-y-4">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-                  <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
-                    <Search
-                      className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              {/* Bară filtre primare & Export CSV */}
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                    <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
+                      <Search
+                        className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="text"
+                        value={listingSearch}
+                        onChange={(e) => setListingSearch(e.target.value)}
+                        placeholder="Caută după titlu, #OBJ, oraș sau proprietar..."
+                        className="catalog-input pl-9 text-base sm:text-xs py-2"
+                      />
+                    </div>
+
+                    <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-1 gap-1 max-w-full overflow-x-auto no-scrollbar">
+                      {(
+                        [
+                          { id: "all", label: "Toate" },
+                          { id: "available", label: "Active" },
+                          { id: "unavailable", label: "Pe pauză" },
+                          { id: "archived", label: "Arhivate" },
+                        ] as const
+                      ).map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => setListingStatusFilter(st.id)}
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 whitespace-nowrap ${
+                            listingStatusFilter === st.id
+                              ? "bg-white text-ink shadow-xs"
+                              : "text-ink-muted hover:text-ink"
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleExportListingsCsv}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors shrink-0"
+                  >
+                    <Download
+                      className="w-3.5 h-3.5 shrink-0"
                       strokeWidth={1.8}
                       aria-hidden="true"
                     />
-                    <input
-                      type="text"
-                      value={listingSearch}
-                      onChange={(e) => setListingSearch(e.target.value)}
-                      placeholder="Caută după titlu, #OBJ, oraș sau proprietar..."
-                      className="catalog-input pl-9 text-base sm:text-xs py-2"
-                    />
-                  </div>
-
-                  <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-1 gap-1 max-w-full overflow-x-auto no-scrollbar">
-                    {(
-                      [
-                        { id: "all", label: "Toate" },
-                        { id: "available", label: "Active" },
-                        { id: "unavailable", label: "Pe pauză" },
-                        { id: "archived", label: "Arhivate" },
-                      ] as const
-                    ).map((st) => (
-                      <button
-                        key={st.id}
-                        type="button"
-                        onClick={() => setListingStatusFilter(st.id)}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 whitespace-nowrap ${
-                          listingStatusFilter === st.id
-                            ? "bg-white text-ink shadow-xs"
-                            : "text-ink-muted hover:text-ink"
-                        }`}
-                      >
-                        {st.label}
-                      </button>
-                    ))}
-                  </div>
+                    <span>Export CSV Anunțuri</span>
+                  </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleExportListingsCsv}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors shrink-0"
-                >
-                  <Download
-                    className="w-3.5 h-3.5 shrink-0"
-                    strokeWidth={1.8}
-                    aria-hidden="true"
-                  />
-                  <span>Export CSV Anunțuri</span>
-                </button>
+                {/* Filtre secundare: Categorie, Oraș & Doar promovate */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filtrează după categorie"
+                    value={listingCategoryFilter}
+                    onChange={(e) => setListingCategoryFilter(e.target.value)}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-base sm:text-xs font-medium text-ink focus:border-ochre focus:outline-none"
+                  >
+                    <option value="all">Toate categoriile</option>
+                    {categories.map((cat) => (
+                      <option key={cat.slug} value={cat.slug}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Filtrează după oraș"
+                    value={listingCityFilter}
+                    onChange={(e) => setListingCityFilter(e.target.value)}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-base sm:text-xs font-medium text-ink focus:border-ochre focus:outline-none"
+                  >
+                    <option value="all">Toate orașele</option>
+                    {cities.map((c) => (
+                      <option key={c.name} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => setListingFeaturedOnly((prev) => !prev)}
+                    aria-pressed={listingFeaturedOnly}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors ${
+                      listingFeaturedOnly
+                        ? "bg-ochre text-white border-ochre shadow-2xs"
+                        : "bg-white text-ink border-slate-200 hover:bg-ochre-light hover:text-ochre hover:border-ochre/30"
+                    }`}
+                  >
+                    <Sparkles
+                      className="w-3.5 h-3.5 shrink-0"
+                      strokeWidth={1.8}
+                      aria-hidden="true"
+                    />
+                    <span>Doar promovate</span>
+                  </button>
+
+                  {(listingCategoryFilter !== "all" ||
+                    listingCityFilter !== "all" ||
+                    listingFeaturedOnly ||
+                    listingStatusFilter !== "all" ||
+                    listingSearch.trim().length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setListingSearch("");
+                        setListingStatusFilter("all");
+                        setListingCategoryFilter("all");
+                        setListingCityFilter("all");
+                        setListingFeaturedOnly(false);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-ink-muted hover:text-ink hover:bg-slate-100 transition-colors"
+                    >
+                      <X
+                        className="w-3.5 h-3.5 shrink-0"
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                      />
+                      <span>Resetează filtrele</span>
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {/* Bară compactă de Bulk Actions când cel puțin un anunț este selectat */}
+              {selectedListingIds.length > 0 && (
+                <div className="rounded-xl border border-ochre/30 bg-ochre-light/40 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-ochre text-white font-mono font-bold">
+                        {selectedListingIds.length} selectate
+                      </span>
+                      <span className="font-semibold text-ink">
+                        Acțiuni în masă asupra anunțurilor bifate
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setSelectedListingIds([])}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-ink-muted hover:text-ink"
+                    >
+                      <X
+                        className="w-3.5 h-3.5 shrink-0"
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                      />
+                      <span>Deselectează</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
+                    <input
+                      type="text"
+                      value={bulkNotes}
+                      onChange={(e) => setBulkNotes(e.target.value)}
+                      placeholder="Motiv moderare în masă (opțional, salvat în audit log)..."
+                      maxLength={1000}
+                      className="catalog-input text-base sm:text-xs py-1.5 bg-white flex-1"
+                    />
+
+                    <label className="inline-flex items-center gap-2 text-xs text-ink font-medium cursor-pointer select-none shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={bulkNotifyOwners}
+                        onChange={(e) => setBulkNotifyOwners(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-ochre focus:ring-ochre"
+                      />
+                      <span>Notifică proprietarii</span>
+                    </label>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busyKey?.startsWith("bulk:")}
+                        onClick={() => handleBulkModerateListings("available")}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                      >
+                        <CheckCircle2
+                          className="w-3.5 h-3.5 shrink-0"
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {busyKey === "bulk:available"
+                            ? "Se aplică..."
+                            : "Activează"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busyKey?.startsWith("bulk:")}
+                        onClick={() =>
+                          handleBulkModerateListings("unavailable")
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold transition-colors disabled:opacity-50"
+                      >
+                        <PauseCircle
+                          className="w-3.5 h-3.5 shrink-0"
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {busyKey === "bulk:unavailable"
+                            ? "Se aplică..."
+                            : "Pune pe pauză"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busyKey?.startsWith("bulk:")}
+                        onClick={() => handleBulkModerateListings("archived")}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors disabled:opacity-50"
+                      >
+                        <Archive
+                          className="w-3.5 h-3.5 shrink-0"
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {busyKey === "bulk:archived"
+                            ? "Se aplică..."
+                            : "Arhivează"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {filteredListings.length === 0 ? (
                 <div className="p-8 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 text-center text-sm text-ink-muted">
@@ -2255,170 +3068,411 @@ export function AdminDashboardClient({
                 <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
                   <div className="inline-block min-w-full align-middle rounded-xl border border-slate-200/90 overflow-hidden">
                     <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-ink-muted font-mono uppercase text-[11px]">
-                        <th className="py-3 px-3.5">Cod</th>
-                        <th className="py-3 px-3">Anunț</th>
-                        <th className="py-3 px-3">Proprietar</th>
-                        <th className="py-3 px-3">Oraș</th>
-                        <th className="py-3 px-3">Tarif &amp; Garanție</th>
-                        <th className="py-3 px-3">Status</th>
-                        <th className="py-3 px-3.5 text-right">
-                          Moderare 1-Click
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 bg-white">
-                      {filteredListings.map((item) => {
-                        const statusMeta =
-                          LISTING_STATUS_META[item.status] ??
-                          LISTING_STATUS_META.available;
-                        const isRowBusy =
-                          busyKey?.startsWith(`listing:${item.id}:`) ?? false;
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-ink-muted font-mono uppercase text-[11px]">
+                          <th className="py-3 pl-3.5 pr-2 w-9">
+                            <input
+                              type="checkbox"
+                              checked={allFilteredSelected}
+                              onChange={toggleSelectAllFilteredListings}
+                              aria-label="Selectează toate anunțurile filtrate"
+                              title="Selectează tot filtrat"
+                              className="h-4 w-4 rounded border-slate-300 text-ochre focus:ring-ochre cursor-pointer"
+                            />
+                          </th>
+                          <th className="py-3 px-3">Cod</th>
+                          <th className="py-3 px-3">Anunț</th>
+                          <th className="py-3 px-3">Proprietar</th>
+                          <th className="py-3 px-3">Oraș</th>
+                          <th className="py-3 px-3">Tarif &amp; Garanție</th>
+                          <th className="py-3 px-3">Status</th>
+                          <th className="py-3 px-3.5 text-right">
+                            Control &amp; Moderare
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 bg-white">
+                        {filteredListings.map((item) => {
+                          const statusMeta =
+                            LISTING_STATUS_META[item.status] ??
+                            LISTING_STATUS_META.available;
+                          const isRowBusy =
+                            busyKey?.startsWith(`listing:${item.id}:`) ?? false;
+                          const isSelected = selectedListingIds.includes(
+                            item.id
+                          );
+                          const isDeleteOpen =
+                            deleteListingTargetId === item.id;
+                          const categoryLabel =
+                            categoryLabelBySlug.get(item.category) ??
+                            item.category;
 
-                        return (
-                          <tr key={item.id} className="hover:bg-slate-50/70">
-                            <td className="py-3 px-3.5 font-mono font-bold text-ink whitespace-nowrap">
-                              {item.catalog_code}
-                            </td>
-
-                            <td className="py-3 px-3">
-                              <Link
-                                href={`/obiect/${item.id}`}
-                                target="_blank"
-                                className="inline-flex items-center gap-1 font-semibold text-ochre hover:underline max-w-[240px]"
+                          return (
+                            <Fragment key={item.id}>
+                              <tr
+                                className={`hover:bg-slate-50/70 ${
+                                  isSelected ? "bg-ochre-light/25" : ""
+                                }`}
                               >
-                                <span className="truncate">{item.title}</span>
-                                <ExternalLink
-                                  className="w-3 h-3 shrink-0"
-                                  strokeWidth={1.8}
-                                  aria-hidden="true"
-                                />
-                              </Link>
-                              <div className="text-[11px] text-ink-muted mt-0.5">
-                                {item.category}
-                              </div>
-                            </td>
-
-                            <td className="py-3 px-3 whitespace-nowrap">
-                              <span className="inline-flex items-center gap-1.5 text-ink">
-                                {item.owner_type === "company" ? (
-                                  <Building2
-                                    className="w-3.5 h-3.5 text-ochre shrink-0"
-                                    strokeWidth={1.8}
-                                    aria-hidden="true"
+                                <td className="py-3 pl-3.5 pr-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={() =>
+                                      toggleListingSelection(item.id)
+                                    }
+                                    aria-label={`Selectează anunțul ${item.title}`}
+                                    className="h-4 w-4 rounded border-slate-300 text-ochre focus:ring-ochre cursor-pointer"
                                   />
-                                ) : (
-                                  <User
-                                    className="w-3.5 h-3.5 text-ink-muted shrink-0"
-                                    strokeWidth={1.8}
-                                    aria-hidden="true"
-                                  />
-                                )}
-                                <span>{item.owner_name}</span>
-                              </span>
-                            </td>
+                                </td>
 
-                            <td className="py-3 px-3 whitespace-nowrap text-ink-muted">
-                              {item.city}
-                            </td>
+                                <td className="py-3 px-3 font-mono font-bold text-ink whitespace-nowrap">
+                                  {item.catalog_code}
+                                </td>
 
-                            <td className="py-3 px-3 whitespace-nowrap">
-                              <div className="font-mono font-semibold text-ink">
-                                {formatRon(item.price_per_day)} RON/zi
-                              </div>
-                              <div className="font-mono text-[11px] text-ink-muted">
-                                Gar: {formatRon(item.deposit_ron)} RON
-                              </div>
-                            </td>
+                                <td className="py-3 px-3">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Link
+                                      href={`/obiect/${item.id}`}
+                                      target="_blank"
+                                      className="inline-flex items-center gap-1 font-semibold text-ochre hover:underline max-w-[220px]"
+                                    >
+                                      <span className="truncate">
+                                        {item.title}
+                                      </span>
+                                      <ExternalLink
+                                        className="w-3 h-3 shrink-0"
+                                        strokeWidth={1.8}
+                                        aria-hidden="true"
+                                      />
+                                    </Link>
 
-                            <td className="py-3 px-3 whitespace-nowrap">
-                              <span
-                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${statusMeta.badgeClass}`}
-                              >
-                                {statusMeta.label}
-                              </span>
-                            </td>
+                                    {item.is_featured && (
+                                      <span
+                                        title={
+                                          item.featured_until
+                                            ? `Promovat până la ${formatDateTimeRo(
+                                                item.featured_until
+                                              )}`
+                                            : "Anunț promovat (nelimitat)"
+                                        }
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-ochre-light border border-ochre/30 text-ochre text-[10px] font-semibold"
+                                      >
+                                        <Sparkles
+                                          className="w-2.5 h-2.5 shrink-0"
+                                          strokeWidth={1.8}
+                                          aria-hidden="true"
+                                        />
+                                        <span>Promovat</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-ink-muted mt-0.5">
+                                    {categoryLabel}
+                                  </div>
+                                </td>
 
-                            <td className="py-3 px-3.5 whitespace-nowrap text-right">
-                              <div className="inline-flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={
-                                    isRowBusy || item.status === "available"
-                                  }
-                                  onClick={() =>
-                                    handleModerateListing(
-                                      item.id,
-                                      "available",
-                                      undefined,
-                                      "activate",
-                                      "Anunț activat din panoul admin."
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors disabled:opacity-40"
-                                >
-                                  <CheckCircle2
-                                    className="w-3 h-3 shrink-0"
-                                    strokeWidth={1.8}
-                                    aria-hidden="true"
-                                  />
-                                  <span>Activează</span>
-                                </button>
+                                <td className="py-3 px-3 whitespace-nowrap">
+                                  <Link
+                                    href={`/admin/utilizatori/${item.owner_id}`}
+                                    className="inline-flex items-center gap-1.5 text-ink hover:text-ochre hover:underline"
+                                  >
+                                    {item.owner_type === "company" ? (
+                                      <Building2
+                                        className="w-3.5 h-3.5 text-ochre shrink-0"
+                                        strokeWidth={1.8}
+                                        aria-hidden="true"
+                                      />
+                                    ) : (
+                                      <User
+                                        className="w-3.5 h-3.5 text-ink-muted shrink-0"
+                                        strokeWidth={1.8}
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    <span>{item.owner_name}</span>
+                                  </Link>
+                                </td>
 
-                                <button
-                                  type="button"
-                                  disabled={
-                                    isRowBusy || item.status === "unavailable"
-                                  }
-                                  onClick={() =>
-                                    handleModerateListing(
-                                      item.id,
-                                      "unavailable",
-                                      undefined,
-                                      "pause",
-                                      "Anunț pus pe pauză din panoul admin."
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-semibold transition-colors disabled:opacity-40"
-                                >
-                                  <PauseCircle
-                                    className="w-3 h-3 shrink-0"
-                                    strokeWidth={1.8}
-                                    aria-hidden="true"
-                                  />
-                                  <span>Pauză</span>
-                                </button>
+                                <td className="py-3 px-3 whitespace-nowrap text-ink-muted">
+                                  {item.city}
+                                </td>
 
-                                <button
-                                  type="button"
-                                  disabled={
-                                    isRowBusy || item.status === "archived"
-                                  }
-                                  onClick={() =>
-                                    handleModerateListing(
-                                      item.id,
-                                      "archived",
-                                      undefined,
-                                      "archive",
-                                      "Anunț arhivat din panoul admin."
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold transition-colors disabled:opacity-40"
-                                >
-                                  <Archive
-                                    className="w-3 h-3 shrink-0"
-                                    strokeWidth={1.8}
-                                    aria-hidden="true"
-                                  />
-                                  <span>Arhivează</span>
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
+                                <td className="py-3 px-3 whitespace-nowrap">
+                                  <div className="font-mono font-semibold text-ink">
+                                    {formatRon(item.price_per_day)} RON/zi
+                                  </div>
+                                  <div className="font-mono text-[11px] text-ink-muted">
+                                    Gar: {formatRon(item.deposit_ron)} RON
+                                  </div>
+                                </td>
+
+                                <td className="py-3 px-3 whitespace-nowrap">
+                                  <span
+                                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${statusMeta.badgeClass}`}
+                                  >
+                                    {statusMeta.label}
+                                  </span>
+                                </td>
+
+                                <td className="py-3 px-3.5 whitespace-nowrap text-right">
+                                  <div className="inline-flex items-center gap-1.5">
+                                    {/* Toggle 1-click Promovat (Featured) */}
+                                    <button
+                                      type="button"
+                                      disabled={isRowBusy}
+                                      onClick={() =>
+                                        handleToggleListingFeatured(item)
+                                      }
+                                      title={
+                                        item.is_featured
+                                          ? "Elimină promovarea (Featured)"
+                                          : "Marchează ca Promovat (Featured)"
+                                      }
+                                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors disabled:opacity-40 ${
+                                        item.is_featured
+                                          ? "bg-ochre text-white border-ochre hover:bg-ochre-hover"
+                                          : "border-slate-200 bg-white hover:bg-ochre-light hover:text-ochre hover:border-ochre/30 text-ink"
+                                      }`}
+                                    >
+                                      <Sparkles
+                                        className="w-3 h-3 shrink-0"
+                                        strokeWidth={1.8}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="hidden xl:inline">
+                                        {item.is_featured
+                                          ? "Promovat"
+                                          : "Promovează"}
+                                      </span>
+                                    </button>
+
+                                    {/* Buton Editare Rapidă (Modal) */}
+                                    <button
+                                      type="button"
+                                      disabled={isRowBusy}
+                                      onClick={() => setEditingListing(item)}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-ink text-[11px] font-semibold transition-colors disabled:opacity-40"
+                                      title="Editare rapidă metadate anunț"
+                                    >
+                                      <Pencil
+                                        className="w-3 h-3 shrink-0"
+                                        strokeWidth={1.8}
+                                        aria-hidden="true"
+                                      />
+                                      <span>Editează</span>
+                                    </button>
+
+                                    {/* Link discret către pagina completă (inclusiv poze) */}
+                                    <Link
+                                      href={`/listarile-mele/${item.id}/editeaza`}
+                                      title="Editează complet (inclusiv poze)"
+                                      aria-label={`Editează complet (inclusiv poze) pentru ${item.title}`}
+                                      className="inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-ochre-light hover:text-ochre hover:border-ochre/30 text-ink-muted transition-colors"
+                                    >
+                                      <ExternalLink
+                                        className="w-3 h-3 shrink-0"
+                                        strokeWidth={1.8}
+                                        aria-hidden="true"
+                                      />
+                                    </Link>
+
+                                    {/* Moderare rapidă status */}
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        isRowBusy || item.status === "available"
+                                      }
+                                      onClick={() =>
+                                        handleModerateListing(
+                                          item.id,
+                                          "available",
+                                          undefined,
+                                          "activate",
+                                          "Anunț activat din panoul admin."
+                                        )
+                                      }
+                                      title="Activează anunțul"
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors disabled:opacity-40"
+                                    >
+                                      <CheckCircle2
+                                        className="w-3 h-3 shrink-0"
+                                        strokeWidth={1.8}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="hidden 2xl:inline">
+                                        Activează
+                                      </span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        isRowBusy ||
+                                        item.status === "unavailable"
+                                      }
+                                      onClick={() =>
+                                        handleModerateListing(
+                                          item.id,
+                                          "unavailable",
+                                          undefined,
+                                          "pause",
+                                          "Anunț pus pe pauză din panoul admin."
+                                        )
+                                      }
+                                      title="Pune anunțul pe pauză"
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-semibold transition-colors disabled:opacity-40"
+                                    >
+                                      <PauseCircle
+                                        className="w-3 h-3 shrink-0"
+                                        strokeWidth={1.8}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="hidden 2xl:inline">
+                                        Pauză
+                                      </span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        isRowBusy || item.status === "archived"
+                                      }
+                                      onClick={() =>
+                                        handleModerateListing(
+                                          item.id,
+                                          "archived",
+                                          undefined,
+                                          "archive",
+                                          "Anunț arhivat din panoul admin."
+                                        )
+                                      }
+                                      title="Arhivează anunțul"
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-slate-100 hover:bg-slate-200 text-ink text-[11px] font-semibold transition-colors disabled:opacity-40"
+                                    >
+                                      <Archive
+                                        className="w-3 h-3 shrink-0"
+                                        strokeWidth={1.8}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="hidden 2xl:inline">
+                                        Arhivează
+                                      </span>
+                                    </button>
+
+                                    {/* Ștergere / Arhivare cu motiv + notificare */}
+                                    <button
+                                      type="button"
+                                      disabled={isRowBusy}
+                                      onClick={() => {
+                                        if (isDeleteOpen) {
+                                          setDeleteListingTargetId(null);
+                                          setDeleteListingReason("");
+                                        } else {
+                                          setDeleteListingTargetId(item.id);
+                                          setDeleteListingReason("");
+                                        }
+                                      }}
+                                      title="Șterge anunțul (cu motiv & notificare)"
+                                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors disabled:opacity-40 ${
+                                        isDeleteOpen
+                                          ? "border-rose-600 bg-rose-600 text-white"
+                                          : "border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700"
+                                      }`}
+                                    >
+                                      <Trash2
+                                        className="w-3 h-3 shrink-0"
+                                        strokeWidth={1.8}
+                                        aria-hidden="true"
+                                      />
+                                      <span>Șterge</span>
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+
+                              {/* Mini-confirmare inline pentru ștergere / arhivare anunț cu motiv */}
+                              {isDeleteOpen && (
+                                <tr className="bg-rose-50/40">
+                                  <td colSpan={8} className="p-3.5">
+                                    <div className="rounded-xl border border-rose-200 bg-white p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                                      <div className="space-y-1.5 flex-1 min-w-0">
+                                        <div className="flex items-center gap-2 text-xs font-bold text-rose-800">
+                                          <AlertTriangle
+                                            className="w-4 h-4 shrink-0 text-rose-600"
+                                            strokeWidth={1.8}
+                                            aria-hidden="true"
+                                          />
+                                          <span>
+                                            Confirmă ștergerea anunțului{" "}
+                                            <span className="font-mono">
+                                              {item.catalog_code}
+                                            </span>{" "}
+                                            — „{item.title}”
+                                          </span>
+                                        </div>
+                                        <p className="text-[11px] text-ink-muted">
+                                          Dacă anunțul nu are rezervări, va fi
+                                          șters definitiv (inclusiv imaginile
+                                          din Storage). Dacă are istoric de
+                                          rezervări, va fi arhivat securizat și
+                                          proprietarul va primi notificare.
+                                        </p>
+                                        <input
+                                          type="text"
+                                          value={deleteListingReason}
+                                          onChange={(e) =>
+                                            setDeleteListingReason(
+                                              e.target.value
+                                            )
+                                          }
+                                          placeholder="Motiv ștergere / arhivare (trimis proprietarului și salvat în audit log)..."
+                                          maxLength={1000}
+                                          className="catalog-input text-base sm:text-xs py-1.5"
+                                        />
+                                      </div>
+
+                                      <div className="flex items-center justify-end gap-2 shrink-0">
+                                        <button
+                                          type="button"
+                                          disabled={isRowBusy}
+                                          onClick={() => {
+                                            setDeleteListingTargetId(null);
+                                            setDeleteListingReason("");
+                                          }}
+                                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors disabled:opacity-50"
+                                        >
+                                          Anulează
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={isRowBusy}
+                                          onClick={() =>
+                                            handleDeleteListing(item.id)
+                                          }
+                                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-2xs transition-colors disabled:opacity-50"
+                                        >
+                                          <Trash2
+                                            className="w-3.5 h-3.5 shrink-0"
+                                            strokeWidth={1.8}
+                                            aria-hidden="true"
+                                          />
+                                          <span>
+                                            {busyKey ===
+                                            `listing:${item.id}:delete`
+                                              ? "Se șterge..."
+                                              : "Confirmă ștergerea"}
+                                          </span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
+                            </Fragment>
+                          );
+                        })}
+                      </tbody>
                     </table>
                   </div>
                 </div>
@@ -2433,26 +3487,54 @@ export function AdminDashboardClient({
             <div className="space-y-8">
               {/* Secțiunea A: Rezervări */}
               <div className="space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="relative flex-1 max-w-sm">
-                    <Search
-                      className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                      strokeWidth={1.8}
-                      aria-hidden="true"
-                    />
-                    <input
-                      type="text"
-                      value={bookingSearch}
-                      onChange={(e) => setBookingSearch(e.target.value)}
-                      placeholder="Caută #REZ, obiect, chiriaș sau ofertant..."
-                      className="catalog-input pl-9 text-base sm:text-xs py-2"
-                    />
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                    <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
+                      <Search
+                        className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="text"
+                        value={bookingSearch}
+                        onChange={(e) => setBookingSearch(e.target.value)}
+                        placeholder="Caută #REZ, obiect, chiriaș sau ofertant..."
+                        className="catalog-input pl-9 text-base sm:text-xs py-2"
+                      />
+                    </div>
+
+                    <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-1 gap-1 max-w-full overflow-x-auto no-scrollbar">
+                      {(
+                        [
+                          { id: "all", label: "Toate" },
+                          { id: "pending", label: "În așteptare" },
+                          { id: "confirmed", label: "Confirmate" },
+                          { id: "completed", label: "Finalizate" },
+                          { id: "cancelled", label: "Anulate" },
+                          { id: "rejected", label: "Refuzate" },
+                        ] as const
+                      ).map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => setBookingStatusFilter(st.id)}
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 whitespace-nowrap cursor-pointer ${
+                            bookingStatusFilter === st.id
+                              ? "bg-white text-ink shadow-xs"
+                              : "text-ink-muted hover:text-ink"
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   <button
                     type="button"
                     onClick={handleExportBookingsCsv}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors shrink-0 cursor-pointer"
                   >
                     <Download
                       className="w-3.5 h-3.5 shrink-0"
@@ -2462,6 +3544,128 @@ export function AdminDashboardClient({
                     <span>Export CSV Tranzacții</span>
                   </button>
                 </div>
+
+                {/* Mini-panou inline pentru intervenția administrativă pe rezervare */}
+                {bookingActionTarget && (
+                  <form
+                    onSubmit={handleForceBookingStatus}
+                    className={`p-4 rounded-xl border space-y-3 ${
+                      bookingActionTarget.targetStatus === "cancelled"
+                        ? "border-rose-200 bg-rose-50/50"
+                        : "border-emerald-200 bg-emerald-50/50"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-ink">
+                        {bookingActionTarget.targetStatus === "cancelled" ? (
+                          <XCircle
+                            className="w-4 h-4 text-rose-600 shrink-0"
+                            strokeWidth={1.8}
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <CheckCircle2
+                            className="w-4 h-4 text-emerald-600 shrink-0"
+                            strokeWidth={1.8}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>
+                          {bookingActionTarget.targetStatus === "cancelled"
+                            ? "Anulare administrativă pentru rezervarea"
+                            : "Finalizare administrativă pentru rezervarea"}{" "}
+                          <span className="font-mono text-ochre">
+                            {bookingActionTarget.booking.booking_code}
+                          </span>
+                        </span>
+                        <span className="font-normal text-ink-muted">
+                          ({bookingActionTarget.booking.listing_title})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setBookingActionTarget(null)}
+                        className="text-ink-muted hover:text-ink p-1 rounded-lg cursor-pointer"
+                        aria-label="Închide panoul de intervenție"
+                      >
+                        <X
+                          className="w-4 h-4"
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="admin-booking-action-notes"
+                        className="block text-xs font-semibold text-ink"
+                      >
+                        Motiv intervenție (înregistrat în Jurnalul de Audit) *
+                      </label>
+                      <input
+                        id="admin-booking-action-notes"
+                        type="text"
+                        required
+                        minLength={3}
+                        maxLength={1000}
+                        value={bookingActionNotes}
+                        onChange={(e) => setBookingActionNotes(e.target.value)}
+                        placeholder={
+                          bookingActionTarget.targetStatus === "cancelled"
+                            ? "Ex: Anulare la cererea ambelor părți înainte de predare..."
+                            : "Ex: Predare și retur confirmate telefonic de ambele părți..."
+                        }
+                        className="catalog-input text-base sm:text-xs py-2 bg-white"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={bookingActionRefund}
+                          onChange={(e) =>
+                            setBookingActionRefund(e.target.checked)
+                          }
+                          className="w-4 h-4 rounded border-slate-300 accent-ochre cursor-pointer"
+                        />
+                        <span>Refund plată / eliberează garanția</span>
+                      </label>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setBookingActionTarget(null)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ink hover:bg-slate-50 cursor-pointer"
+                        >
+                          Renunță
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={
+                            busyKey ===
+                            `booking:${bookingActionTarget.booking.id}:${bookingActionTarget.targetStatus}`
+                          }
+                          className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer ${
+                            bookingActionTarget.targetStatus === "cancelled"
+                              ? "bg-rose-600 hover:bg-rose-700"
+                              : "bg-emerald-600 hover:bg-emerald-700"
+                          }`}
+                        >
+                          <span>
+                            {busyKey ===
+                            `booking:${bookingActionTarget.booking.id}:${bookingActionTarget.targetStatus}`
+                              ? "Se procesează..."
+                              : bookingActionTarget.targetStatus === "cancelled"
+                                ? "Confirmă anularea"
+                                : "Confirmă finalizarea"}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                )}
 
                 {filteredBookings.length === 0 ? (
                   <div className="p-8 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 text-center text-sm text-ink-muted">
@@ -2552,7 +3756,13 @@ export function AdminDashboardClient({
                                   {formatRon(b.total_price_ron)} RON
                                 </div>
                                 <div className="font-mono text-[11px] text-ochre">
-                                  Com: {formatRon(b.platform_fee_ron)} RON
+                                  Comision: {formatRon(b.platform_fee_ron)} RON
+                                  {b.commission_rate_pct !== null &&
+                                    b.commission_rate_pct !== undefined && (
+                                      <span className="ml-1 text-[10px] text-ink-muted">
+                                        ({b.commission_rate_pct}%)
+                                      </span>
+                                    )}
                                 </div>
                               </td>
 
@@ -2590,13 +3800,9 @@ export function AdminDashboardClient({
                                       type="button"
                                       disabled={isRowBusy}
                                       onClick={() =>
-                                        handleForceBookingStatus(
-                                          b.id,
-                                          "completed",
-                                          "Rezervare marcată finalizată de administrator."
-                                        )
+                                        openBookingIntervention(b, "completed")
                                       }
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors disabled:opacity-50"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                                     >
                                       <CheckCircle2
                                         className="w-3 h-3 shrink-0"
@@ -2609,13 +3815,9 @@ export function AdminDashboardClient({
                                       type="button"
                                       disabled={isRowBusy}
                                       onClick={() =>
-                                        handleForceBookingStatus(
-                                          b.id,
-                                          "cancelled",
-                                          "Rezervare anulată de administrator."
-                                        )
+                                        openBookingIntervention(b, "cancelled")
                                       }
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold transition-colors disabled:opacity-50"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                                     >
                                       <XCircle
                                         className="w-3 h-3 shrink-0"
@@ -2654,9 +3856,24 @@ export function AdminDashboardClient({
                       Facturi Fiscale SRL Emise ({invoices.length})
                     </h2>
                   </div>
-                  <span className="font-mono text-[11px] text-ink-muted">
-                    Seria RNT &bull; RO e-Factura
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="font-mono text-[11px] text-ink-muted">
+                      Seria RNT &bull; RO e-Factura
+                    </span>
+                    <button
+                      type="button"
+                      disabled={invoices.length === 0}
+                      onClick={handleExportInvoicesCsv}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors disabled:opacity-40 cursor-pointer"
+                    >
+                      <Download
+                        className="w-3.5 h-3.5 shrink-0"
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                      />
+                      <span>Export CSV Facturi</span>
+                    </button>
+                  </div>
                 </div>
 
                 {invoices.length === 0 ? (
@@ -2704,11 +3921,49 @@ export function AdminDashboardClient({
                                 </div>
                               </td>
                               <td className="py-3 px-3 whitespace-nowrap">
-                                <span
-                                  className={`inline-flex px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${efMeta.badgeClass}`}
+                                <select
+                                  aria-label={`Status RO e-Factura pentru factura ${inv.invoice_number}`}
+                                  value={inv.efactura_status}
+                                  disabled={busyKey === `efactura:${inv.id}`}
+                                  onChange={(e) =>
+                                    handleUpdateInvoiceEFactura(
+                                      inv.id,
+                                      e.target.value as EFacturaStatus
+                                    )
+                                  }
+                                  className={`rounded-lg border px-2.5 py-1 text-base sm:text-[11px] font-semibold focus:border-ochre focus:outline-none disabled:opacity-50 cursor-pointer ${efMeta.badgeClass}`}
                                 >
-                                  {efMeta.label}
-                                </span>
+                                  <option
+                                    value="not_applicable"
+                                    className="bg-white text-ink"
+                                  >
+                                    B2C (Neaplicabil)
+                                  </option>
+                                  <option
+                                    value="pending_anaf"
+                                    className="bg-white text-ink"
+                                  >
+                                    În așteptare ANAF
+                                  </option>
+                                  <option
+                                    value="submitted"
+                                    className="bg-white text-ink"
+                                  >
+                                    Trimisă SPV
+                                  </option>
+                                  <option
+                                    value="accepted"
+                                    className="bg-white text-ink"
+                                  >
+                                    Acceptată ANAF
+                                  </option>
+                                  <option
+                                    value="rejected"
+                                    className="bg-white text-ink"
+                                  >
+                                    Respinsă ANAF
+                                  </option>
+                                </select>
                               </td>
                               <td className="py-3 px-3 font-mono text-[11px] text-ink-muted whitespace-nowrap">
                                 {formatDateTimeRo(inv.issued_at)}
@@ -2800,11 +4055,35 @@ export function AdminDashboardClient({
                               </span>
                             </div>
 
-                            <div className="flex items-center gap-3 text-xs">
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
                               <span className="font-mono font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-lg">
                                 Revendicat:{" "}
                                 {formatRon(dispute.claimed_amount_ron)} RON
                               </span>
+                              {dispute.resolved_amount_ron !== null &&
+                                dispute.resolved_amount_ron !== undefined && (
+                                  <span className="font-mono font-bold text-ochre bg-ochre-light border border-ochre/30 px-2.5 py-0.5 rounded-lg">
+                                    Reținut:{" "}
+                                    {formatRon(dispute.resolved_amount_ron)} RON
+                                  </span>
+                                )}
+                              <Link
+                                href={`/rezervarile-mele/${dispute.booking_id}/proces-verbal`}
+                                target="_blank"
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg border border-slate-200 bg-white hover:bg-ochre-light hover:text-ochre hover:border-ochre/30 text-ink font-semibold transition-colors"
+                              >
+                                <FileText
+                                  className="w-3 h-3 shrink-0"
+                                  strokeWidth={1.8}
+                                  aria-hidden="true"
+                                />
+                                <span>Vezi Proces-Verbal &amp; Poze</span>
+                                <ExternalLink
+                                  className="w-3 h-3 shrink-0"
+                                  strokeWidth={1.8}
+                                  aria-hidden="true"
+                                />
+                              </Link>
                               <span className="font-mono text-[11px] text-ink-muted">
                                 {formatDateTimeRo(dispute.created_at)}
                               </span>
@@ -2815,60 +4094,172 @@ export function AdminDashboardClient({
                             {dispute.description}
                           </p>
 
-                          {isActionable && (
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                              <input
-                                type="text"
-                                value={disputeNotes[dispute.id] ?? ""}
-                                onChange={(e) =>
-                                  setDisputeNotes((prev) => ({
-                                    ...prev,
-                                    [dispute.id]: e.target.value,
-                                  }))
-                                }
-                                disabled={isRowBusy}
-                                placeholder="Notă internă de rezoluție (opțional)..."
-                                className="catalog-input text-base sm:text-xs py-2 sm:max-w-sm"
-                              />
+                          {!isActionable && dispute.resolution_notes && (
+                            <div className="text-xs text-ink-muted bg-white/80 px-3 py-2 rounded-xl border border-slate-200/70">
+                              <strong className="text-ink">
+                                Notă rezoluție:{" "}
+                              </strong>
+                              <span>{dispute.resolution_notes}</span>
+                            </div>
+                          )}
 
-                              <div className="flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  disabled={isRowBusy}
-                                  onClick={() =>
-                                    handleResolveDispute(
-                                      dispute.id,
-                                      "resolved_owner"
-                                    )
+                          {isActionable && (
+                            <div className="space-y-2.5 pt-1">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <input
+                                  type="text"
+                                  value={disputeNotes[dispute.id] ?? ""}
+                                  onChange={(e) =>
+                                    setDisputeNotes((prev) => ({
+                                      ...prev,
+                                      [dispute.id]: e.target.value,
+                                    }))
                                   }
-                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
-                                >
-                                  Acordă Ofertantului
-                                </button>
-                                <button
-                                  type="button"
                                   disabled={isRowBusy}
-                                  onClick={() =>
-                                    handleResolveDispute(
-                                      dispute.id,
-                                      "resolved_renter"
-                                    )
-                                  }
-                                  className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
-                                >
-                                  Rambursează Chiriașul
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isRowBusy}
-                                  onClick={() =>
-                                    handleResolveDispute(dispute.id, "closed")
-                                  }
-                                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-ink text-xs font-semibold transition-colors disabled:opacity-50"
-                                >
-                                  Închide
-                                </button>
+                                  placeholder="Notă internă de rezoluție (opțional)..."
+                                  className="catalog-input text-base sm:text-xs py-2 sm:max-w-sm bg-white"
+                                />
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isRowBusy}
+                                    onClick={() =>
+                                      handleResolveDispute(
+                                        dispute.id,
+                                        "resolved_owner"
+                                      )
+                                    }
+                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                                  >
+                                    Acordă Ofertantului
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isRowBusy}
+                                    onClick={() => {
+                                      setOpenPartialDisputeId((prev) =>
+                                        prev === dispute.id ? null : dispute.id
+                                      );
+                                      if (!partialDisputeAmounts[dispute.id]) {
+                                        setPartialDisputeAmounts((prev) => ({
+                                          ...prev,
+                                          [dispute.id]: String(
+                                            dispute.claimed_amount_ron > 0
+                                              ? dispute.claimed_amount_ron
+                                              : ""
+                                          ),
+                                        }));
+                                      }
+                                    }}
+                                    className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer ${
+                                      openPartialDisputeId === dispute.id
+                                        ? "bg-ochre text-white border-ochre"
+                                        : "border-ochre/40 bg-ochre-light text-ochre hover:bg-ochre hover:text-white"
+                                    }`}
+                                  >
+                                    Reținere parțială garanție
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isRowBusy}
+                                    onClick={() =>
+                                      handleResolveDispute(
+                                        dispute.id,
+                                        "resolved_renter"
+                                      )
+                                    }
+                                    className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                                  >
+                                    Rambursează Chiriașul
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isRowBusy}
+                                    onClick={() =>
+                                      handleResolveDispute(dispute.id, "closed")
+                                    }
+                                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-ink text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                                  >
+                                    Închide
+                                  </button>
+                                </div>
                               </div>
+
+                              {/* Panou inline pentru reținerea parțială din garanție */}
+                              {openPartialDisputeId === dispute.id && (
+                                <div className="p-3 rounded-xl border border-ochre/30 bg-white flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                                  <div className="space-y-1 flex-1 max-w-xs">
+                                    <label
+                                      htmlFor={`dispute-partial-${dispute.id}`}
+                                      className="block text-xs font-semibold text-ink"
+                                    >
+                                      Sumă reținută (RON) *
+                                    </label>
+                                    <input
+                                      id={`dispute-partial-${dispute.id}`}
+                                      type="number"
+                                      min={1}
+                                      max={
+                                        dispute.deposit_amount_ron &&
+                                        dispute.deposit_amount_ron > 0
+                                          ? dispute.deposit_amount_ron
+                                          : undefined
+                                      }
+                                      step={0.5}
+                                      value={
+                                        partialDisputeAmounts[dispute.id] ?? ""
+                                      }
+                                      onChange={(e) =>
+                                        setPartialDisputeAmounts((prev) => ({
+                                          ...prev,
+                                          [dispute.id]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder="Ex: 150"
+                                      className="catalog-input text-base sm:text-xs py-1.5 font-mono bg-white"
+                                    />
+                                    {dispute.deposit_amount_ron !== undefined &&
+                                      dispute.deposit_amount_ron > 0 && (
+                                        <p className="text-[11px] font-mono text-ink-muted">
+                                          Garanție disponibilă:{" "}
+                                          {formatRon(
+                                            dispute.deposit_amount_ron
+                                          )}{" "}
+                                          RON
+                                        </p>
+                                      )}
+                                  </div>
+
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setOpenPartialDisputeId(null)
+                                      }
+                                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink cursor-pointer"
+                                    >
+                                      Anulează
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isRowBusy}
+                                      onClick={() =>
+                                        handleResolveDispute(
+                                          dispute.id,
+                                          "resolved_partial",
+                                          Number(
+                                            partialDisputeAmounts[dispute.id]
+                                          )
+                                        )
+                                      }
+                                      className="px-3.5 py-1.5 rounded-lg bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                                    >
+                                      Confirmă reținere parțială
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>
@@ -3187,7 +4578,7 @@ export function AdminDashboardClient({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                      <div className="sm:col-span-9 space-y-1">
+                      <div className="sm:col-span-6 space-y-1">
                         <label
                           htmlFor="admin-cat-desc"
                           className="block text-xs font-semibold text-ink"
@@ -3218,6 +4609,26 @@ export function AdminDashboardClient({
                           value={catSortOrder}
                           onChange={(e) => setCatSortOrder(e.target.value)}
                           placeholder="90"
+                          className="catalog-input text-base sm:text-xs py-2 font-mono bg-white"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-3 space-y-1">
+                        <label
+                          htmlFor="admin-cat-commission"
+                          className="block text-xs font-semibold text-ink"
+                        >
+                          Comision (%)
+                        </label>
+                        <input
+                          id="admin-cat-commission"
+                          type="number"
+                          min={0}
+                          max={50}
+                          step={0.5}
+                          value={catCommissionRate}
+                          onChange={(e) => setCatCommissionRate(e.target.value)}
+                          placeholder={`Implicit (${defaultCommissionPct}%)`}
                           className="catalog-input text-base sm:text-xs py-2 font-mono bg-white"
                         />
                       </div>
@@ -3365,6 +4776,16 @@ export function AdminDashboardClient({
                                   >
                                     {cat.is_active ? "Activă" : "Ascunsă"}
                                   </span>
+                                  {cat.commission_rate_pct !== null &&
+                                  cat.commission_rate_pct !== undefined ? (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold bg-ochre-light text-ochre border-ochre/30">
+                                      {cat.commission_rate_pct}%
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-mono font-medium bg-slate-50 text-ink-muted border-slate-200">
+                                      {defaultCommissionPct}% (implicit)
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-ink-muted">
                                   <span>/{cat.slug}</span>
@@ -3755,104 +5176,198 @@ export function AdminDashboardClient({
           )}
 
           {/* ==============================================================
-              TAB 7: AUDIT LOG (Căutare instantă + Jurnal cronologic)
+              TAB 7: AUDIT LOG (Filtre, Export CSV & Jurnal cronologic)
               ============================================================== */}
           {activeTab === "audit" && (
             <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="relative flex-1 max-w-sm">
-                  <Search
-                    className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                    strokeWidth={1.8}
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="text"
-                    value={auditSearch}
-                    onChange={(e) => setAuditSearch(e.target.value)}
-                    placeholder="Filtrează după acțiune, țintă sau detalii..."
-                    className="catalog-input pl-9 text-base sm:text-xs py-2"
-                  />
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                  <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-xs">
+                    <Search
+                      className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      strokeWidth={1.8}
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="text"
+                      value={auditSearch}
+                      onChange={(e) => setAuditSearch(e.target.value)}
+                      placeholder="Filtrează după admin, acțiune, țintă sau detalii..."
+                      className="catalog-input pl-9 text-base sm:text-xs py-2"
+                    />
+                  </div>
+
+                  <select
+                    aria-label="Filtrează după acțiune"
+                    value={auditActionFilter}
+                    onChange={(e) => setAuditActionFilter(e.target.value)}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-base sm:text-xs font-medium text-ink focus:border-ochre focus:outline-none"
+                  >
+                    <option value="all">Toate acțiunile</option>
+                    {auditActionOptions.map((act) => (
+                      <option key={act} value={act}>
+                        {act}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Filtrează după tip țintă"
+                    value={auditTargetFilter}
+                    onChange={(e) => setAuditTargetFilter(e.target.value)}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-base sm:text-xs font-medium text-ink focus:border-ochre focus:outline-none"
+                  >
+                    <option value="all">Toate tipurile țintă</option>
+                    {auditTargetOptions.map((tgt) => (
+                      <option key={tgt} value={tgt}>
+                        {tgt}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <span className="font-mono text-[11px] text-ink-muted">
-                  Afișate: {filteredAuditLogs.length} / {auditLogs.length}
-                </span>
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <span className="font-mono text-[11px] text-ink-muted">
+                    Afișate: {filteredAuditLogs.length} / {auditLogs.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={filteredAuditLogs.length === 0}
+                    onClick={handleExportAuditCsv}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors disabled:opacity-40 cursor-pointer"
+                  >
+                    <Download
+                      className="w-3.5 h-3.5 shrink-0"
+                      strokeWidth={1.8}
+                      aria-hidden="true"
+                    />
+                    <span>Export CSV Audit Log</span>
+                  </button>
+                </div>
               </div>
 
               {filteredAuditLogs.length === 0 ? (
                 <div className="p-8 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 text-center text-sm text-ink-muted">
                   {auditLogs.length === 0
                     ? "Jurnalul de audit este gol. Orice acțiune efectuată din acest panou va fi înregistrată cronologic aici."
-                    : "Nicio înregistrare din jurnalul de audit nu corespunde căutării."}
+                    : "Nicio înregistrare din jurnalul de audit nu corespunde filtrelor selectate."}
                 </div>
               ) : (
                 <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
                   <div className="inline-block min-w-full align-middle rounded-xl border border-slate-200/90 overflow-hidden">
                     <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-ink-muted font-mono uppercase text-[11px]">
-                        <th className="py-2.5 px-3">Data &amp; Ora</th>
-                        <th className="py-2.5 px-3">Acțiune</th>
-                        <th className="py-2.5 px-3">Țintă</th>
-                        <th className="py-2.5 px-3">Detalii</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 bg-white">
-                      {filteredAuditLogs.map((log) => (
-                        <tr key={log.id} className="hover:bg-slate-50/70">
-                          <td className="py-2.5 px-3 font-mono text-[11px] text-ink-muted whitespace-nowrap">
-                            {formatDateTimeRo(log.created_at)}
-                          </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">
-                            <span className="font-mono font-semibold text-ochre bg-ochre-light px-2 py-0.5 rounded-md">
-                              {log.action}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-[11px] text-ink whitespace-nowrap">
-                            <span className="text-ink-muted">
-                              {log.target_type}:
-                            </span>{" "}
-                            {log.target_type === "profile" &&
-                            log.target_id.length >= 32 ? (
-                              <Link
-                                href={`/admin/utilizatori/${log.target_id}`}
-                                className="font-semibold text-ink hover:text-ochre hover:underline"
-                                title={`Vezi contul utilizatorului ${log.target_id}`}
-                              >
-                                {log.target_id.slice(0, 12)}…
-                              </Link>
-                            ) : log.target_type === "listing" &&
-                              log.target_id.length >= 32 ? (
-                              <Link
-                                href={`/obiect/${log.target_id}`}
-                                className="font-semibold text-ink hover:text-ochre hover:underline"
-                                title={`Vezi anunțul ${log.target_id}`}
-                              >
-                                {log.target_id.slice(0, 12)}…
-                              </Link>
-                            ) : (
-                              <>
-                                {log.target_id.slice(0, 12)}
-                                {log.target_id.length > 12 ? "…" : ""}
-                              </>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-[11px] text-ink-muted max-w-md break-all">
-                            {log.details && Object.keys(log.details).length > 0
-                              ? JSON.stringify(log.details)
-                              : "—"}
-                          </td>
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-ink-muted font-mono uppercase text-[11px]">
+                          <th className="py-2.5 px-3">Data &amp; Ora</th>
+                          <th className="py-2.5 px-3">Administrator</th>
+                          <th className="py-2.5 px-3">Acțiune</th>
+                          <th className="py-2.5 px-3">Țintă</th>
+                          <th className="py-2.5 px-3">Detalii</th>
                         </tr>
-                      ))}
-                    </tbody>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 bg-white">
+                        {filteredAuditLogs.map((log) => (
+                          <tr key={log.id} className="hover:bg-slate-50/70">
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-ink-muted whitespace-nowrap">
+                              {formatDateTimeRo(log.created_at)}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span className="font-semibold text-ink">
+                                {log.admin_name ||
+                                  `Admin ${log.admin_id.slice(0, 8)}…`}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span className="font-mono font-semibold text-ochre bg-ochre-light px-2 py-0.5 rounded-md">
+                                {log.action}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-ink whitespace-nowrap">
+                              <span className="text-ink-muted">
+                                {log.target_type}:
+                              </span>{" "}
+                              {log.target_type === "profile" &&
+                              log.target_id.length >= 32 ? (
+                                <Link
+                                  href={`/admin/utilizatori/${log.target_id}`}
+                                  className="font-semibold text-ink hover:text-ochre hover:underline"
+                                  title={`Vezi contul utilizatorului ${log.target_id}`}
+                                >
+                                  {log.target_id.slice(0, 12)}…
+                                </Link>
+                              ) : log.target_type === "listing" &&
+                                log.target_id.length >= 32 ? (
+                                <Link
+                                  href={`/obiect/${log.target_id}`}
+                                  className="font-semibold text-ink hover:text-ochre hover:underline"
+                                  title={`Vezi anunțul ${log.target_id}`}
+                                >
+                                  {log.target_id.slice(0, 12)}…
+                                </Link>
+                              ) : (
+                                <>
+                                  {log.target_id.slice(0, 12)}
+                                  {log.target_id.length > 12 ? "…" : ""}
+                                </>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-ink-muted max-w-md break-all">
+                              {log.details && Object.keys(log.details).length > 0
+                                ? JSON.stringify(log.details)
+                                : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
                     </table>
                   </div>
                 </div>
               )}
             </div>
           )}
+
+          {/* ==============================================================
+              TAB 8: SETĂRI PLATFORMĂ (Configurare globală Super-Admin)
+              ============================================================== */}
+          {activeTab === "settings" && (
+            <AdminSettingsTab
+              initialSettings={platformSettings}
+              categories={data.categories}
+              migration011Missing={Boolean(migration011Missing)}
+              onSaved={() => router.refresh()}
+            />
+          )}
+
+          {/* ==============================================================
+              TAB 9: MARKETING & GROWTH HUB (Campanii, Cupoane, UTM)
+              ============================================================== */}
+          {activeTab === "marketing" && (
+            <AdminMarketingTab
+              initialData={marketingData}
+              categories={data.categories}
+              cities={data.cities}
+              platformSettings={platformSettings}
+              onOpenSettingsTab={() => setActiveTab("settings")}
+              onRefresh={() => router.refresh()}
+            />
+          )}
         </div>
       </div>
+
+      {/* Modal Editare Rapidă Anunț */}
+      {editingListing && (
+        <AdminListingEditModal
+          listing={editingListing}
+          categories={categories}
+          cities={cities}
+          onClose={() => setEditingListing(null)}
+          onSaved={(msg) => {
+            setEditingListing(null);
+            setFeedback({ type: "success", text: msg });
+            router.refresh();
+          }}
+        />
+      )}
     </div>
   );
 }

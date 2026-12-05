@@ -7,6 +7,10 @@ import {
   calculateVatBreakdown,
   getIssuerConfig,
 } from "@/lib/invoicing/provider";
+import {
+  computeBookingFinancials,
+  getPlatformSettings,
+} from "@/lib/platform/settings";
 import type {
   ActionResponse,
   EFacturaStatus,
@@ -408,24 +412,26 @@ export async function issueCommissionInvoiceAction(
     );
   }
 
-  // 3. Încărcăm plata aferentă (opțional) și datele fiscale ale proprietarului
-  const [paymentRes, ownerProfileRes, ownerPrivateRes] = await Promise.all([
-    supabase
-      .from("payments")
-      .select("id, platform_fee_ron, payment_status")
-      .eq("booking_id", booking.id)
-      .maybeSingle(),
-    supabase
-      .from("profiles")
-      .select("display_name, city, company_name, company_address")
-      .eq("id", booking.owner_id)
-      .maybeSingle(),
-    supabase
-      .from("profile_private")
-      .select("company_cui")
-      .eq("id", booking.owner_id)
-      .maybeSingle(),
-  ]);
+  // 3. Încărcăm plata aferentă (opțional), datele fiscale ale proprietarului și setările globale ale emitentului
+  const [paymentRes, ownerProfileRes, ownerPrivateRes, platformSettings] =
+    await Promise.all([
+      supabase
+        .from("payments")
+        .select("id, platform_fee_ron, payment_status")
+        .eq("booking_id", booking.id)
+        .maybeSingle(),
+      supabase
+        .from("profiles")
+        .select("display_name, city, company_name, company_address")
+        .eq("id", booking.owner_id)
+        .maybeSingle(),
+      supabase
+        .from("profile_private")
+        .select("company_cui")
+        .eq("id", booking.owner_id)
+        .maybeSingle(),
+      getPlatformSettings(),
+    ]);
 
   const paymentRow = !paymentRes.error ? paymentRes.data : null;
   const ownerProfile = !ownerProfileRes.error ? ownerProfileRes.data : null;
@@ -439,9 +445,17 @@ export async function issueCommissionInvoiceAction(
       : booking.platform_fee_ron !== undefined &&
           booking.platform_fee_ron !== null
         ? Number(booking.platform_fee_ron)
-        : Math.round(Number(booking.total_price_ron ?? 0) * 0.1 * 100) / 100;
+        : computeBookingFinancials(
+            Number(booking.total_price_ron ?? 0),
+            platformSettings.default_commission_rate_pct
+          ).platformFeeRon;
 
-  const issuer = getIssuerConfig();
+  const issuer = getIssuerConfig({
+    issuerName: platformSettings.issuer_name,
+    issuerCui: platformSettings.issuer_cui,
+    issuerAddress: platformSettings.issuer_address,
+    vatRate: platformSettings.issuer_vat_rate,
+  });
   const vat = calculateVatBreakdown(rawCommission, issuer.vatRate);
 
   const clientName =

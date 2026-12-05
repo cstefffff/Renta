@@ -28,6 +28,11 @@ export const dynamicCategorySlugSchema = z
     "Slug-ul categoriei poate conține doar litere mici, cifre și cratime."
   );
 
+export interface ListingSchemaOptions {
+  /** Plafonul maxim permis pentru garanția returnabilă (din `platform_settings.max_deposit_ron`) */
+  maxDepositRon?: number;
+}
+
 /**
  * Construiește schema Zod de validare pentru crearea unui anunț.
  *
@@ -36,16 +41,26 @@ export const dynamicCategorySlugSchema = z
  * - Dacă `allowedCategorySlugs` este pasat (încărcat pe server din `platform_categories`
  *   cu fallback la `LISTING_CATEGORIES`), acceptă toate categoriile active din platformă,
  *   inclusiv pe cele adăugate dinamic din `/admin`.
- * - Fără argumente, folosește nomenclatorul static (`isValidCategory`) pentru validare
- *   sincronă (utilă în client și în testele unitare).
+ * - Dacă `options.maxDepositRon` este pasat (încărcat din `platform_settings`), validează
+ *   dinamic plafonul garanției configurat de administrator.
+ * - Fără argumente, folosește nomenclatorul static (`isValidCategory`) și plafonul implicit
+ *   (`100.000 RON`) pentru validare sincronă (utilă în client și în testele unitare).
  */
 export function buildCreateListingSchema(
-  allowedCategorySlugs?: readonly string[]
+  allowedCategorySlugs?: readonly string[],
+  options?: ListingSchemaOptions
 ) {
   const allowedSet =
     allowedCategorySlugs && allowedCategorySlugs.length > 0
       ? new Set(allowedCategorySlugs)
       : null;
+
+  const maxDepositRon =
+    options?.maxDepositRon !== undefined &&
+    Number.isFinite(options.maxDepositRon) &&
+    options.maxDepositRon >= 0
+      ? Math.round(options.maxDepositRon * 100) / 100
+      : 100000;
 
   return z.object({
     title: z
@@ -105,8 +120,8 @@ export function buildCreateListingSchema(
       .refine((n) => Number.isFinite(n) && n >= 0, {
         message: "Garanția returnabilă (RON) trebuie să fie 0 sau un număr pozitiv.",
       })
-      .refine((n) => n <= 100000, {
-        message: "Garanția returnabilă nu poate depăși 100.000 RON.",
+      .refine((n) => n <= maxDepositRon, {
+        message: `Garanția returnabilă nu poate depăși limita de ${maxDepositRon.toLocaleString("ro-RO")} RON.`,
       })
       .default(0),
     min_rental_days: z
@@ -122,9 +137,10 @@ export function buildCreateListingSchema(
 }
 
 export function buildUpdateListingSchema(
-  allowedCategorySlugs?: readonly string[]
+  allowedCategorySlugs?: readonly string[],
+  options?: ListingSchemaOptions
 ) {
-  return buildCreateListingSchema(allowedCategorySlugs).extend({
+  return buildCreateListingSchema(allowedCategorySlugs, options).extend({
     status: z.enum(["available", "unavailable", "archived"]).optional(),
   });
 }

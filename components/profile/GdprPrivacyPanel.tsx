@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Download, Shield, Trash2 } from "lucide-react";
+import { Download, Mail, Shield, Trash2 } from "lucide-react";
 import {
   anonymizeMyAccountAction,
   exportMyGdprDataAction,
 } from "@/app/actions/legal";
+import { updateMyMarketingOptInAction } from "@/app/actions/marketing";
 
 /**
  * Panou Controale GDPR & Confidențialitate (`components/profile/GdprPrivacyPanel.tsx`).
@@ -19,7 +20,22 @@ import {
  *   2. Art. 17 GDPR — Dreptul la ștergere / anonimizare: cere confirmare explicită
  *      prin tastarea frazei `STERGE CONTUL` înainte de apelul ireversibil către server.
  */
-export function GdprPrivacyPanel() {
+interface GdprPrivacyPanelProps {
+  /** Preferința GDPR curentă de primire comunicări promoționale (citită pe server). */
+  initialMarketingOptIn?: boolean;
+}
+
+export function GdprPrivacyPanel({
+  initialMarketingOptIn = true,
+}: GdprPrivacyPanelProps) {
+  // Stare pentru preferința GDPR comunicări promoționale (Faza 19 / M19.3)
+  const [marketingOptIn, setMarketingOptIn] = useState<boolean>(
+    initialMarketingOptIn
+  );
+  const [optInBusy, setOptInBusy] = useState(false);
+  const [optInMsg, setOptInMsg] = useState<string | null>(null);
+  const [optInError, setOptInError] = useState<string | null>(null);
+
   // Stare pentru export JSON (Art. 20)
   const [exportBusy, setExportBusy] = useState(false);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
@@ -30,6 +46,37 @@ export function GdprPrivacyPanel() {
   const [confirmationText, setConfirmationText] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  async function handleToggleMarketingOptIn() {
+    const nextValue = !marketingOptIn;
+    setOptInBusy(true);
+    setOptInMsg(null);
+    setOptInError(null);
+
+    try {
+      const res = await updateMyMarketingOptInAction(nextValue);
+      if (!res.success) {
+        setOptInError(
+          res.error || "Nu am putut salva preferința de comunicare."
+        );
+        return;
+      }
+
+      setMarketingOptIn(res.data?.optIn ?? nextValue);
+      setOptInMsg(
+        res.message ||
+          (nextValue
+            ? "Preferința salvată: vei primi oferte și coduri promoționale RentA."
+            : "Preferința salvată: te-ai dezabonat de la comunicările promoționale.")
+      );
+    } catch {
+      setOptInError(
+        "Eroare la comunicarea cu serverul. Încearcă din nou."
+      );
+    } finally {
+      setOptInBusy(false);
+    }
+  }
 
   async function handleExportData() {
     setExportBusy(true);
@@ -174,6 +221,72 @@ export function GdprPrivacyPanel() {
           </button>
         </div>
       </div>
+
+      {/* Rând dedicat GDPR Marketing Opt-In (Comunicări promoționale) */}
+      <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-ochre-light/70 text-ochre flex items-center justify-center shrink-0">
+            <Mail className="w-4 h-4" strokeWidth={1.8} aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-display text-xs sm:text-sm font-bold text-ink">
+                Comunicări promoționale
+              </span>
+              <span
+                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  marketingOptIn
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : "bg-slate-100 text-ink-muted border-slate-200"
+                }`}
+              >
+                {marketingOptIn ? "Activat" : "Dezabonat"}
+              </span>
+            </div>
+            <p className="text-xs text-ink-muted leading-relaxed">
+              Primește oferte, noutăți și coduri promoționale RentA.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={marketingOptIn}
+          aria-label="Primește oferte, noutăți și coduri promoționale RentA"
+          disabled={optInBusy}
+          onClick={() => void handleToggleMarketingOptIn()}
+          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-ochre/30 disabled:opacity-50 cursor-pointer ${
+            marketingOptIn ? "bg-ochre" : "bg-slate-300"
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+              marketingOptIn ? "translate-x-6" : "translate-x-1"
+            }`}
+          />
+        </button>
+      </div>
+
+      {/* Feedback preferință GDPR marketing */}
+      {optInMsg && (
+        <div
+          role="status"
+          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-800"
+        >
+          {optInMsg}
+        </div>
+      )}
+
+      {optInError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-800"
+        >
+          {optInError}
+        </div>
+      )}
 
       {/* Feedback export date */}
       {exportMsg && (

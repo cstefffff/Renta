@@ -75,6 +75,12 @@ function getDisputeStatusBadge(status: DisputeStatus) {
         className: "bg-emerald-50 text-emerald-800 border-emerald-200",
         Icon: CheckCircle2,
       };
+    case "resolved_partial":
+      return {
+        label: "SOLUȚIONATĂ — Reținere Parțială din Garanție",
+        className: "bg-amber-50 text-amber-800 border-amber-200",
+        Icon: CheckCircle2,
+      };
     case "closed":
       return {
         label: "ÎNCHISĂ",

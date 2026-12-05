@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getAdminDashboardDataAction } from "@/app/actions/admin";
+import { getAdminMarketingDataAction } from "@/app/actions/marketing";
 import { AdminDashboardClient } from "@/components/admin/AdminDashboardClient";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +16,10 @@ export const dynamic = "force-dynamic";
  *   exactă prin care fondatorul își poate promova propriul cont în Supabase SQL Editor.
  */
 export default async function AdminPage() {
-  const data = await getAdminDashboardDataAction();
+  const [data, marketingData] = await Promise.all([
+    getAdminDashboardDataAction(),
+    getAdminMarketingDataAction(),
+  ]);
 
   if (!data.authorized) {
     const promoteSql = data.currentUserId
@@ -88,5 +92,7 @@ export default async function AdminPage() {
     );
   }
 
-  return <AdminDashboardClient initialData={data} />;
+  return (
+    <AdminDashboardClient initialData={data} marketingData={marketingData} />
+  );
 }

@@ -6,9 +6,11 @@ import {
   ChevronRight,
   ExternalLink,
   Package,
+  ShieldCheck,
 } from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
+import { getPlatformSettings } from "@/lib/platform/settings";
 import { getActiveTaxonomy } from "@/lib/taxonomy/server";
 import { getListingByIdAction } from "@/app/actions/listings";
 import { ListingForm } from "@/components/listings/ListingForm";
@@ -25,8 +27,9 @@ export const metadata: Metadata = {
  * Pagina de Editare Anunț (`/listarile-mele/[id]/editeaza`) — Async Server Component.
  *
  * Explicație pentru dezvoltatori C / Java:
- * Verifică pe server că utilizatorul este autentificat și că este proprietarul
- * anunțului (`listing.owner_id === user.id`), apoi randează formularul pre-populat
+ * Verifică pe server că utilizatorul este autentificat și că este fie proprietarul
+ * anunțului (`listing.owner_id === user.id`), fie administrator (`profile_private.role === "admin"`),
+ * citește limitele globale din `platform_settings` și randează formularul pre-populat
  * `<ListingForm mode="edit" initialListing={listing} />`.
  */
 interface EditListingPageProps {
@@ -106,12 +109,24 @@ export default async function EditListingPage({
     );
   }
 
-  const [listing, taxonomy] = await Promise.all([
-    getListingByIdAction(decodeURIComponent(id)),
-    getActiveTaxonomy(),
-  ]);
+  const [listing, taxonomy, platformSettings, privateProfileRes] =
+    await Promise.all([
+      getListingByIdAction(decodeURIComponent(id)),
+      getActiveTaxonomy(),
+      getPlatformSettings(),
+      supabase
+        ? supabase
+            .from("profile_private")
+            .select("role")
+            .eq("id", user.id)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
 
-  if (!listing || listing.owner_id !== user.id) {
+  const isAdmin = privateProfileRes?.data?.role === "admin";
+  const isOwner = Boolean(listing && listing.owner_id === user.id);
+
+  if (!listing || (!isOwner && !isAdmin)) {
     return (
       <div className="max-w-xl mx-auto px-4 sm:px-6 py-14 pb-24 md:pb-12">
         <div className="rounded-2xl bg-white border border-slate-200/80 p-6 sm:p-8 shadow-2xs space-y-4 text-center">
@@ -179,9 +194,21 @@ export default async function EditListingPage({
       {/* Antet compact pe un singur rând */}
       <header className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <h1 className="font-display text-xl sm:text-2xl font-extrabold text-ink tracking-tight">
-            Editează anunțul
-          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="font-display text-xl sm:text-2xl font-extrabold text-ink tracking-tight">
+              Editează anunțul
+            </h1>
+            {isAdmin && !isOwner && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-ochre-light text-ochre border border-ochre/25 px-2.5 py-0.5 text-[11px] font-semibold">
+                <ShieldCheck
+                  className="w-3.5 h-3.5 shrink-0"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <span>Editare Admin</span>
+              </span>
+            )}
+          </div>
           <p className="text-xs text-ink-muted truncate mt-0.5">
             {listing.title}
           </p>
@@ -206,6 +233,8 @@ export default async function EditListingPage({
         defaultCity={listing.city}
         categories={taxonomy.categories}
         cities={taxonomy.cities}
+        maxImages={platformSettings.max_images_per_listing}
+        maxDepositRon={platformSettings.max_deposit_ron}
       />
     </div>
   );

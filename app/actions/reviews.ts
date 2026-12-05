@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getSupabaseEnv } from "@/lib/supabase/config";
 import { checkRateLimit } from "@/lib/security/rate-limit";
+import { assertAccountActiveForWrite } from "@/lib/platform/settings";
 import { dispatchNotification } from "@/app/actions/notifications";
 import { formatZodIssues } from "@/lib/validations/profile";
 import { createReviewSchema } from "@/lib/validations/bookings";
@@ -73,6 +74,15 @@ export async function createReviewAction(
   if (authError || !user) {
     return errorResponse(
       "Trebuie să fii autentificat pentru a publica o recenzie."
+    );
+  }
+
+  // Gardă de securitate Faza 18: conturile suspendate/banate nu pot publica recenzii
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate publica recenzii."
     );
   }
 

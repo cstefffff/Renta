@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getSupabaseEnv } from "@/lib/supabase/config";
 import { checkRateLimit } from "@/lib/security/rate-limit";
+import { getPlatformSettings } from "@/lib/platform/settings";
 import {
   formatZodIssues,
   signUpSchema,
@@ -93,6 +94,15 @@ export async function signUpAction(
   if (!isConfigured) {
     return errorResponse(
       "Conexiunea Supabase nu este configurată. Completează NEXT_PUBLIC_SUPABASE_URL și NEXT_PUBLIC_SUPABASE_ANON_KEY în fișierul .env.local."
+    );
+  }
+
+  // Verificăm setările globale ale platformei (Faza 18): dacă administratorul a oprit
+  // înregistrările noi (`allow_new_registrations = false`), blocăm crearea contului pe server.
+  const platformSettings = await getPlatformSettings();
+  if (!platformSettings.allow_new_registrations) {
+    return errorResponse(
+      "Înregistrările noi sunt temporar oprite pe platformă. Te rugăm să revii mai târziu."
     );
   }
 

@@ -1113,3 +1113,126 @@ Vom organiza validările în 3 module sub `lib/validations/`:
   - `updateProfileAction(formData: FormData | Record<string, unknown>): Promise<ActionResponse<Profile>>` — actualizează atomic datele publice în `public.profiles`, datele PII (`phone`, `company_cui`) în `public.profile_private` și opțional încarcă noul avatar în bucket-ul `avatars`.
 - **`actions/bookings.ts`**:
   - `getBookingPartnerPhoneAction(bookingId: string): Promise<ActionResponse<{ phone: string | null }>>` — apelează RPC-ul `get_booking_partner_phone(bookingId)`. De asemenea, `getMyRentals()` și `getIncomingBookings()` vor atașa telefonul partenerului doar pentru rezervările în starea `confirmed` sau `completed`.
+
+---
+
+## 10. Faza 18 — Super-Admin Full Platform Control & Governance (`011_admin_full_control.sql`)
+
+În Faza 18 (`v1.7.0-super-admin-full-control`) platforma introduce stratul complet de guvernanță Super-Admin la nivel de bază de date, RLS și Server Actions, cu degradare grațioasă (*circuit breaker*) atunci când migrația `011_admin_full_control.sql` nu este aplicată încă în Supabase.
+
+### 10.1 Tabelul Singleton `public.platform_settings`
+
+Construit ca un obiect Singleton în PostgreSQL (`id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id = TRUE)`), garantează existența unui singur rând de configurare live pentru întreaga platformă:
+- **Financiar & Limite:** `default_commission_rate_pct` (`0..50`, implicit `10.00`), `max_images_per_listing` (`1..20`, implicit `8`), `max_deposit_ron` (`0..500000`, implicit `50000.00`).
+- **Control Operațional & Acces:** `maintenance_mode` (`BOOLEAN`), `maintenance_message` (`TEXT`), `block_new_bookings` (`BOOLEAN`), `allow_new_registrations` (`BOOLEAN`).
+- **Announcement Bar Global:** `announcement_enabled` (`BOOLEAN`), `announcement_text` (`TEXT`), `announcement_url` (`TEXT`, validat `^(/|https?://)`), `announcement_variant` (`'info' | 'promo' | 'warning'`).
+- **Date Fiscale Emitent SRL (Facturi & RO e-Factura):** `issuer_name`, `issuer_cui`, `issuer_address`, `issuer_vat_rate` (`0..50`, implicit `19.00`).
+- **Metadate Audit:** `updated_by` (FK `profiles.id`), `updated_at` (actualizat prin `trg_platform_settings_updated_at`).
+- **RLS:** `SELECT` public (`anon`, `authenticated`) pentru randarea bannerelor și a limitelor publice; `INSERT`/`UPDATE`/`DELETE` restricționate strict la `public.is_current_user_admin()`.
+
+### 10.2 Coloane Noi & Constrângeri pe Tabelele Existente
+
+1. **`public.platform_categories`**:
+   - `commission_rate_pct NUMERIC(5, 2) NULL CHECK (commission_rate_pct IS NULL OR (commission_rate_pct >= 0 AND commission_rate_pct <= 50))` — override opțional per categorie (`NULL` moștenește rata implicită globală din `platform_settings`).
+2. **`public.bookings`**:
+   - `commission_rate_pct NUMERIC(5, 2) NULL CHECK (...)` — snapshot imutabil al ratei de comision aplicate la crearea rezervării, protejat de trigger-ul actualizat `enforce_booking_state_and_immutability()`.
+3. **`public.profile_private`**:
+   - `is_banned BOOLEAN NOT NULL DEFAULT FALSE`, `banned_reason TEXT NULL`, `banned_at TIMESTAMPTZ NULL`, `banned_until TIMESTAMPTZ NULL`, `banned_by UUID NULL`, `admin_notes TEXT NULL CHECK (char_length(admin_notes) <= 4000)` + index parțial `idx_profile_private_is_banned`.
+   - Trigger-ul `protect_profile_private_columns()` (`trg_protect_profile_private_cols`) blochează modificarea directă din client a coloanelor `role`, `phone_verified`, `is_banned`, `banned_reason`, `banned_at`, `banned_until`, `banned_by` și `admin_notes` fără flag-ul tranzacțional intern `renta.trusted_verification = 'on'`.
+4. **`public.listings`**:
+   - `is_featured BOOLEAN NOT NULL DEFAULT FALSE`, `featured_until TIMESTAMPTZ NULL` + index parțial `idx_listings_featured_active`.
+   - Trigger-ul `protect_listing_admin_columns()` (`trg_protect_listing_admin_cols`, `BEFORE INSERT OR UPDATE`) blochează setarea sau modificarea `is_featured`/`featured_until` de către utilizatori non-admin fără `renta.trusted_admin_override = 'on'`.
+5. **`public.disputes`**:
+   - Constrângerea `disputes_status_check` extinsă pentru a include rezoluția parțială `'resolved_partial'`.
+   - Coloane noi de rezoluție: `resolved_amount_ron NUMERIC(10, 2) NULL CHECK (>= 0)`, `resolution_notes TEXT NULL`, `resolved_by UUID NULL`, `resolved_at TIMESTAMPTZ NULL`.
+6. **`public.payments`**:
+   - `captured_deposit_ron NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (captured_deposit_ron >= 0)` — evidența sumei exacte reținute din garanție (captură totală sau parțială).
+
+### 10.3 Funcții Helper Securitate & Politici RLS Extinse
+
+- **`public.is_user_currently_banned(p_user_id UUID DEFAULT auth.uid())`**: `SECURITY DEFINER`, `STABLE` — returnează `TRUE` dacă utilizatorul are `is_banned = TRUE` și (`banned_until IS NULL` sau `banned_until > NOW()`).
+- **`public.is_current_user_admin()`**: întărită (*hardened*) — un administrator suspendat activ își pierde imediat privilegiile de admin.
+- **Enforcement Ban în Politicile RLS `INSERT`** (înlocuiesc exact politicile existente, fără duplicate permisive):
+  - `listings_insert_owner`, `bookings_insert_renter`, `payments_insert_renter`, `reviews_insert_completed_booking_participant`, `listing_reports_insert_own` — toate impun `AND NOT public.is_user_currently_banned(auth.uid())`.
+- **Politici RLS Extinse pentru Super-Admin**:
+  - `listings`: `listings_update_admin`, `listings_delete_admin`.
+  - `listing_images`: `listing_images_insert_admin`, `listing_images_update_admin`, `listing_images_delete_admin`.
+  - `storage.objects` (`bucket_id = 'listing-images'`): `storage_listing_images_{insert,update,delete}_admin`.
+  - `payout_accounts`: `payout_accounts_select_admin`.
+  - `handover_proofs` + `storage.objects` (`bucket_id = 'handover-proofs'`): `handover_proofs_select_admin`, `storage_handover_proofs_select_admin` (pentru inspectarea dovezilor foto în dispute).
+
+### 10.4 Cele 13 Funcții RPC `SECURITY DEFINER` (Migrația 011)
+
+Toate cele 13 funcții au `REVOKE ALL ... FROM PUBLIC` / `GRANT EXECUTE ... TO authenticated`, verifică la intrare `auth.uid() IS NOT NULL AND public.is_current_user_admin()`, folosesc `SET search_path = public` și înregistrează obligatoriu o intrare imutabilă în `public.admin_audit_logs`:
+
+| # | Funcție RPC | Rol & Gărzi Principale |
+| :-: | :--- | :--- |
+| 1 | `admin_update_platform_settings(p_settings JSONB)` | Actualizează atomic singleton-ul `platform_settings` cu validări stricte de interval și format URL; salvează diff-ul în audit log. |
+| 2 | `admin_upsert_category(..., p_commission_rate_pct NUMERIC DEFAULT NULL)` | Creează/editează categorii dinamice cu comision opțional `0..50%` (elimină signatura veche de 7 parametri anti-`PGRST203`). |
+| 3 | `admin_set_user_role(p_target_user_id, p_new_role)` | Schimbă rolul (`user`/`moderator`/`admin`) cu **protecție anti-self-demote** și **protecția ultimului Super-Admin activ ne-banat**. |
+| 4 | `admin_set_user_ban(p_target_user_id, p_is_banned, p_reason, p_banned_until, p_pause_active_listings)` | Suspendă permanent/temporar sau reactivează un cont cu **anti-self-ban**, **anti-ban admin**, pauzare opțională a anunțurilor active și notificare automată. |
+| 5 | `admin_update_user_profile(...)` | Editează datele publice + private ale utilizatorului, toggle manual `phone_verified`/`kyb_verified` și note interne `admin_notes`. |
+| 6 | `admin_manage_payout_account(p_target_user_id, p_action, p_notes)` | Gestionează contul de încasări (`activate`/`restrict`/`reset`) cu **gardă financiară** care blochează `reset` dacă există plăți active (`authorized`/`paid`/`disputed`) sau garanții `held`. |
+| 7 | `admin_update_listing(...)` | Editează complet metadatele unui anunț + statutul `is_featured`/`featured_until` prin `renta.trusted_admin_override = 'on'`. |
+| 8 | `admin_set_listing_featured(p_listing_id, p_is_featured, p_featured_until)` | Activează/dezactivează promovarea unui anunț (validând data de expirare în viitor). |
+| 9 | `admin_moderate_listing(..., p_notify_owner BOOLEAN DEFAULT TRUE)` | Moderează statusul unui anunț + rapoarte asociate și notifică automat proprietarul la pauzare/arhivare. |
+| 10 | `admin_delete_listing(p_listing_id, p_reason)` | Șterge definitiv anunțul fără rezervări (returnând `storage_paths` pentru curățare Storage) sau îl arhivează sigur (`outcome: 'archived'`) dacă are istoric de rezervări. |
+| 11 | `admin_force_booking_status(..., p_refund_payment BOOLEAN DEFAULT FALSE)` | Override administrativ pe starea rezervării + opțiune rambursare plată & eliberare garanție în `payments` + notificarea ambilor participanți. |
+| 12 | `admin_resolve_dispute(..., p_captured_amount_ron NUMERIC DEFAULT NULL)` | Soluționează disputa (`resolved_owner`, `resolved_renter`, **`resolved_partial`** cu validare `0 < sumă <= deposit_amount_ron`, `closed`), actualizează `payments.captured_deposit_ron` și notifică părțile. |
+| 13 | `admin_update_invoice_efactura(p_invoice_id, p_efactura_status, p_external_invoice_id)` | Actualizează statusul RO e-Factura (`not_applicable`, `pending_anaf`, `submitted`, `accepted`, `rejected`) și ID-ul extern ANAF/Oblio. |
+
+### 10.5 Serviciul Pur & Governance Helper (`lib/platform/settings.ts`)
+
+- **Funcții pure testabile unitar:** `resolveEffectiveCommissionRate`, `computeBookingFinancials`, `isBanCurrentlyActive`, `formatBanMessage`, `buildDefaultPlatformSettings`.
+- **Servicii server-side cu Circuit Breaker:** `getPlatformSettings()`, `getEffectiveCommissionRateForCategory(categorySlug)`, `getUserBanStatus(userId)`, `assertAccountActiveForWrite(userId)`.
+- **Integrare Facturare & RO e-Factura (`lib/invoicing/provider.ts`):** `getIssuerConfig(overrides?)` și `generateEFacturaXmlPreview(invoice, issuerOverrides?)` preiau dinamic denumirea, CUI-ul, adresa sediului social și cota TVA din `platform_settings` cu XML escaping strict (`&`, `<`, `>`, `"`, `'`).
+
+---
+
+## 11. Faza 19 — Marketing & Growth Hub (`012_marketing_hub.sql`)
+
+În Faza 19 (`v1.8.0-admin-marketing-hub`) platforma introduce ecosistemul complet de **Marketing & Growth Hub**: cupoane promoționale validate server-side cu incrementare atomică, campanii broadcast multi-canal (In-App + Email Mod Dual Resend/Sandbox), consimțământ granular GDPR `marketing_opt_in`, generator de link-uri UTM și export CSV de audiență segmentată — toate cu degradare grațioasă (*circuit breaker* `migration012Missing`) dacă migrația `012_marketing_hub.sql` nu este aplicată încă în Supabase.
+
+### 11.1 Extinderi GDPR & Financiare pe Tabelele Existente
+
+1. **Consimțământ GDPR pe `public.profile_private`**:
+   - `marketing_opt_in BOOLEAN NOT NULL DEFAULT TRUE` + `marketing_opt_in_updated_at TIMESTAMPTZ NULL` + index `idx_profile_private_marketing_opt_in`.
+   - Trigger-ul `protect_profile_private_columns()` (`trg_protect_profile_private_cols`) actualizat:
+     - **Permite utilizatorului propriu** să își modifice direct `marketing_opt_in` (drept legal GDPR de opoziție / dezabonare din `/profil`) și actualizează automat timestamp-ul `marketing_opt_in_updated_at := NOW()` la fiecare schimbare.
+     - **Păstrează blocarea strictă** pe toate coloanele sensibile/administrative (`role`, `phone_verified`, `is_banned`, `banned_reason`, `banned_at`, `banned_until`, `banned_by`, `admin_notes`).
+2. **Coloane Promoționale Imutabile pe `public.bookings`**:
+   - `promo_code TEXT NULL` + `discount_ron NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (discount_ron >= 0)` + index parțial `idx_bookings_promo_code`.
+   - Trigger-ul `enforce_booking_state_and_immutability()` extins astfel încât `promo_code` și `discount_ron` să fie **strict imutabile** după crearea rezervării (exact ca `total_price_ron`, `platform_fee_ron` și `commission_rate_pct`).
+
+### 11.2 Tabele Noi & Politici RLS
+
+1. **`public.promo_codes`** (Cupoane & Coduri Promoționale):
+   - Coloane: `id`, `code` (`UNIQUE`, `CHECK (code ~ '^[A-Z0-9_-]{3,32}$')`), `description`, `discount_type` (`'percent' | 'fixed'`), `discount_value` (`> 0`, `<= 100` pentru `'percent'`), `min_order_ron` (`>= 0`), `max_uses` (`NULL` sau `> 0`), `uses_count` (`>= 0`), `category_slug` (`NULL` = toate categoriile), `expires_at`, `is_active`, `created_by`, `created_at`, `updated_at` (trigger `trg_promo_codes_updated_at`).
+   - **RLS:** `promo_codes_select_active_or_admin` (`authenticated`: `is_active = TRUE OR public.is_current_user_admin()`); `INSERT`, `UPDATE`, `DELETE` restricționate strict la `public.is_current_user_admin()`.
+2. **`public.marketing_campaigns`** (Istoric Campanii Broadcast & Growth):
+   - Coloane: `id`, `title` (`2..140` caractere), `subject`, `body`, `cta_label`, `cta_url`, `channel` (`'in_app' | 'email' | 'both'`), `audience_segment` (`'all' | 'individual' | 'company' | 'active_owners' | 'city'`), `audience_city`, `respect_opt_in` (implicit `TRUE`), `recipients_count`, `in_app_sent_count`, `email_sent_count`, `delivery_mode` (`'resend' | 'sandbox' | 'in_app_only'`), `created_by`, `created_at`.
+   - **RLS:** `marketing_campaigns_select_admin` și `marketing_campaigns_insert_admin` restricționate exclusiv la `public.is_current_user_admin()`.
+
+### 11.3 Cele 5 Funcții RPC `SECURITY DEFINER` (Migrația 012)
+
+Toate cele 5 funcții folosesc `SET search_path = public`, `REVOKE ALL ... FROM PUBLIC` și `GRANT EXECUTE ... TO authenticated`:
+
+| # | Funcție RPC | Rol, Atomicitate & Audit |
+| :-: | :--- | :--- |
+| 1 | `admin_upsert_promo_code(p_id, p_code, p_description, p_discount_type, p_discount_value, p_min_order_ron, p_max_uses, p_category_slug, p_expires_at, p_is_active)` | Verifică `is_current_user_admin()`, validează codul `[A-Z0-9_-]{3,32}`, tipul/intervalul reducerii și `max_uses`; creează sau actualizează cuponul și scrie în `admin_audit_logs` (`create_promo_code` / `update_promo_code`). |
+| 2 | `admin_delete_promo_code(p_id)` | Verifică `is_current_user_admin()`, blochează rândul `FOR UPDATE`: **hard-delete** (`'deleted'`) dacă `uses_count = 0`, altfel **soft-disable** (`is_active = FALSE`, `'disabled'`) pentru păstrarea istoricului contabil; scrie în `admin_audit_logs` (`delete_promo_code`). |
+| 3 | `increment_promo_code_usage(p_code)` | Verifică `auth.uid() IS NOT NULL` și execută un singur `UPDATE` atomic cu row-level lock (`WHERE code = ... AND is_active = TRUE AND (expires_at IS NULL OR expires_at > NOW()) AND (max_uses IS NULL OR uses_count < max_uses)`), prevenind race condition-urile la checkout. |
+| 4 | `admin_log_marketing_campaign(...)` | Verifică `is_current_user_admin()`, validează titlu/conținut/URL CTA/canal/segment/mod livrare, salvează campania în `marketing_campaigns` și scrie dovada imutabilă în `admin_audit_logs` (`send_marketing_campaign`). |
+| 5 | `admin_broadcast_in_app_notifications(p_user_ids, p_title, p_body, p_action_url)` | Verifică `is_current_user_admin()`, inserează set-based (`INSERT ... SELECT DISTINCT ... INNER JOIN public.profiles`, fără buclă N+1) notificări `type = 'system'` în `public.notifications` și scrie în `admin_audit_logs` (`broadcast_in_app_notifications`). |
+
+### 11.4 Modulul Pur `lib/marketing/promo.ts` & Server Actions (`app/actions/marketing.ts`)
+
+- **Funcții pure testabile unitar (`lib/marketing/promo.ts`)**:
+  - `normalizePromoCode(raw)`: trim, majuscule, filtrare strictă `[^A-Z0-9_-]`.
+  - `evaluatePromoCode(promo, rentalAmountRon, categorySlug?, now?)`: evaluează în ordine suma (`> 0`), `is_active`, `expires_at`, `max_uses`, `category_slug`, `min_order_ron`, calculează reducerea procentuală/fixă rotunjită determinist cu clamp la `[0, rentalAmountRon]`.
+  - `buildMarketingUtmUrl(params)`: construiește URL-uri UTM (bază implicită `https://renta.ro`, suport `baseUrl` custom, păstrarea parametrilor query existenți și normalizarea `utm_source`/`utm_medium`/`utm_campaign`/`utm_content`).
+  - `MARKETING_TEMPLATES`: 4 șabloane predefinite de campanii în limba română (0 emoji-uri).
+- **Server Actions (`app/actions/marketing.ts`)**:
+  - Administrative (protejate de `requireAdminSession()`): `getAdminMarketingDataAction`, `adminSavePromoCodeAction`, `adminTogglePromoCodeAction`, `adminDeletePromoCodeAction`, `adminSendMarketingCampaignAction` (excludere automată a utilizatorilor suspendați activ, filtrare GDPR `respectOptIn`, livrare email în loturi de 5 în paralel via Resend sau mod Sandbox).
+  - Utilizator (protejate de `auth.uid()`): `validatePromoCodeForBookingAction`, `getMyMarketingOptInAction`, `updateMyMarketingOptInAction`.
+  - Integrare rezervare (`app/actions/bookings.ts`): re-validare server-side a codului promoțional în `createBookingAction`, aplicare reducere asupra sumei de închiriere înainte de calculul comisionului dinamic, fallback grațios dacă Migrația 012 lipsește și incrementare atomică prin `increment_promo_code_usage`.

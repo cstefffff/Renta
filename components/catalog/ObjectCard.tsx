@@ -6,6 +6,7 @@ import {
   Camera,
   Image as ImageIcon,
   MapPin,
+  Sparkles,
   Star,
 } from "lucide-react";
 import { getCategoryLabel } from "@/lib/constants/categories";
@@ -65,6 +66,14 @@ export function ObjectCard({ listing }: { listing: ListingWithDetails }) {
     typeof listing.rating_count === "number" &&
     listing.rating_count > 0 &&
     listing.rating_avg !== null;
+
+  // Verificăm dacă anunțul este promovat activ (`is_featured === true` și neexpirat)
+  const isFeaturedActive = (() => {
+    if (!listing.is_featured) return false;
+    if (!listing.featured_until) return true;
+    const untilMs = new Date(listing.featured_until).getTime();
+    return !Number.isNaN(untilMs) && untilMs > Date.now();
+  })();
 
   return (
     <article className="bg-white border border-slate-200/90 rounded-xl sm:rounded-2xl p-2.5 sm:p-3.5 flex flex-col justify-between shadow-sm hover:shadow-md hover:border-slate-300 transition-all duration-200 group">
@@ -134,6 +143,18 @@ export function ObjectCard({ listing }: { listing: ListingWithDetails }) {
                   aria-hidden="true"
                 />
               )}
+            </span>
+          )}
+
+          {/* Colțul dreapta-sus: Badge discret „Promovat” pentru anunțurile featured active */}
+          {isFeaturedActive && (
+            <span className="absolute top-1.5 right-1.5 sm:top-2.5 sm:right-2.5 bg-ochre text-white text-[10px] font-semibold px-2 py-0.5 rounded-full shadow-xs inline-flex items-center gap-1">
+              <Sparkles
+                className="w-3 h-3 shrink-0"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+              <span>Promovat</span>
             </span>
           )}
 

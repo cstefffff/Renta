@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getSupabaseEnv } from "@/lib/supabase/config";
 import { checkRateLimit } from "@/lib/security/rate-limit";
+import { assertAccountActiveForWrite } from "@/lib/platform/settings";
 import { dispatchNotification } from "@/app/actions/notifications";
 import type {
   AccountType,
@@ -769,6 +770,15 @@ export async function openDisputeAction(
   if (authError || !user) {
     return errorResponse(
       "Trebuie să fii autentificat pentru a deschide o dispută."
+    );
+  }
+
+  // Gardă de securitate Faza 18: conturile suspendate/banate nu pot deschide raportări/dispute noi
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate înregistra această raportare."
     );
   }
 

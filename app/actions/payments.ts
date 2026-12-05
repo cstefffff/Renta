@@ -7,8 +7,12 @@ import {
   getStripeClient,
   getStripeMode,
   isStripeConfigured,
-  STRIPE_PLATFORM_FEE_PERCENT,
 } from "@/lib/stripe/config";
+import {
+  assertAccountActiveForWrite,
+  computeBookingFinancials,
+  getEffectiveCommissionRateForCategory,
+} from "@/lib/platform/settings";
 import { dispatchNotification } from "@/app/actions/notifications";
 import { issueCommissionInvoiceAction } from "@/app/actions/legal";
 import type {
@@ -116,6 +120,10 @@ function normalizePaymentRow(row: any): PaymentRecord {
     stripe_deposit_intent_id: row.stripe_deposit_intent_id ?? null,
     payment_status: row.payment_status ?? "unpaid",
     deposit_status: row.deposit_status ?? "none",
+    captured_deposit_ron:
+      row.captured_deposit_ron !== undefined && row.captured_deposit_ron !== null
+        ? Number(row.captured_deposit_ron)
+        : 0,
     paid_at: row.paid_at ?? null,
     released_at: row.released_at ?? null,
     created_at: String(row.created_at),
@@ -729,15 +737,24 @@ export async function initiateBookingCheckoutAction(
     );
   }
 
+  // Gardă de securitate Faza 18: conturile suspendate/banate nu pot iniția plăți noi
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate iniția plăți noi."
+    );
+  }
+
   if (!bookingId || !bookingId.trim()) {
     return errorResponse("ID-ul rezervării lipsește.");
   }
 
-  // 1. Încărcăm rezervarea și validăm rolul + starea
+  // 1. Încărcăm rezervarea (inclusiv `platform_fee_ron` înghețat la creare) și validăm rolul + starea
   const { data: booking, error: bookingError } = await supabase
     .from("bookings")
     .select(
-      "id, booking_code, listing_id, renter_id, owner_id, total_price_ron, total_days, status"
+      "id, booking_code, listing_id, renter_id, owner_id, total_price_ron, platform_fee_ron, total_days, status"
     )
     .eq("id", bookingId)
     .maybeSingle();
@@ -784,18 +801,41 @@ export async function initiateBookingCheckoutAction(
     );
   }
 
-  // 3. Citim garanția (`deposit_ron`) și titlul din `public.listings`
+  // 3. Citim garanția (`deposit_ron`), categoria și titlul din `public.listings`
   const { data: listing } = await supabase
     .from("listings")
-    .select("id, title, catalog_code, deposit_ron")
+    .select("id, title, catalog_code, category, deposit_ron")
     .eq("id", booking.listing_id)
     .maybeSingle();
 
-  // 4. Calcule financiare exacte pe server (rotunjite la 2 zecimale)
+  // 4. Calcule financiare exacte pe server (rotunjite la 2 zecimale):
+  // Respectăm comisionul înghețat în rezervare (`booking.platform_fee_ron`) la momentul
+  // creării acesteia; apelăm `computeBookingFinancials` doar ca fallback dacă valoarea
+  // din rezervare este 0 sau NULL (rezervări istorice sau categorie fără comision).
   const rentalAmount = Math.round(Number(booking.total_price_ron) * 100) / 100;
-  const platformFee =
-    Math.round(rentalAmount * (STRIPE_PLATFORM_FEE_PERCENT / 100) * 100) / 100;
-  const ownerPayout = Math.round((rentalAmount - platformFee) * 100) / 100;
+  const frozenPlatformFee =
+    booking.platform_fee_ron !== null && booking.platform_fee_ron !== undefined
+      ? Number(booking.platform_fee_ron)
+      : NaN;
+
+  let platformFee: number;
+  let ownerPayout: number;
+
+  if (Number.isFinite(frozenPlatformFee) && frozenPlatformFee > 0) {
+    platformFee = Math.min(
+      rentalAmount,
+      Math.round(frozenPlatformFee * 100) / 100
+    );
+    ownerPayout = Math.round(Math.max(0, rentalAmount - platformFee) * 100) / 100;
+  } else {
+    const fallbackRatePct = await getEffectiveCommissionRateForCategory(
+      String(listing?.category ?? "")
+    );
+    const financials = computeBookingFinancials(rentalAmount, fallbackRatePct);
+    platformFee = financials.platformFeeRon;
+    ownerPayout = financials.ownerPayoutRon;
+  }
+
   const depositAmount =
     Math.round(Number(listing?.deposit_ron ?? 0) * 100) / 100;
   const totalCharged = Math.round((rentalAmount + depositAmount) * 100) / 100;

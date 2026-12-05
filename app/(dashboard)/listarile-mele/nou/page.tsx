@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowRight, ChevronRight, Package } from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
+import { getPlatformSettings } from "@/lib/platform/settings";
 import { getActiveTaxonomy } from "@/lib/taxonomy/server";
 import { ListingForm } from "@/components/listings/ListingForm";
 
@@ -97,7 +98,7 @@ export default async function AdaugaObiectPage() {
     );
   }
 
-  const [{ data: profile }, taxonomy] = await Promise.all([
+  const [{ data: profile }, taxonomy, platformSettings] = await Promise.all([
     supabase
       ? supabase
           .from("profiles")
@@ -106,6 +107,7 @@ export default async function AdaugaObiectPage() {
           .maybeSingle()
       : Promise.resolve({ data: null }),
     getActiveTaxonomy(),
+    getPlatformSettings(),
   ]);
 
   const defaultCity =
@@ -151,6 +153,8 @@ export default async function AdaugaObiectPage() {
         defaultCity={defaultCity}
         categories={taxonomy.categories}
         cities={taxonomy.cities}
+        maxImages={platformSettings.max_images_per_listing}
+        maxDepositRon={platformSettings.max_deposit_ron}
       />
     </div>
   );

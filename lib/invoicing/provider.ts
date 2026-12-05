@@ -22,9 +22,21 @@ import type { InvoiceProvider, InvoiceRecord } from "@/lib/types/database";
 export interface IssuerConfig {
   name: string;
   cui: string;
+  address: string;
   vatRate: number;
   provider: InvoiceProvider;
   oblioConfigured: boolean;
+}
+
+/**
+ * Parametri opționali proveniți din `public.platform_settings` (Faza 18) care pot
+ * suprascrie variabilele de mediu `.env.local` fără a rupe apelurile fără argumente.
+ */
+export interface IssuerConfigOverride {
+  issuerName?: string | null;
+  issuerCui?: string | null;
+  issuerAddress?: string | null;
+  vatRate?: number | null;
 }
 
 export interface VatBreakdown {
@@ -42,20 +54,39 @@ function round2(value: number): number {
 }
 
 /**
- * Returnează configurația fiscală a emitentului (SRL-ul RentA) din variabilele
- * de mediu, cu valori implicite sigure dacă `.env.local` nu le definește încă.
+ * Returnează configurația fiscală a emitentului (SRL-ul RentA) combinând opțional
+ * datele live din `platform_settings` cu fallback-urile din `.env.local` și
+ * valori implicite sigure.
  */
-export function getIssuerConfig(): IssuerConfig {
-  const name =
+export function getIssuerConfig(overrides?: IssuerConfigOverride): IssuerConfig {
+  const envName =
     process.env.RENTA_ISSUER_NAME?.trim() || "RENTA MARKETPLACE SRL";
-  const cui = process.env.RENTA_ISSUER_CUI?.trim() || "RO00000000";
+  const envCui = process.env.RENTA_ISSUER_CUI?.trim() || "RO00000000";
+  const envAddress =
+    process.env.RENTA_ISSUER_ADDRESS?.trim() || "București, România";
 
-  const rawVat = process.env.RENTA_VAT_RATE?.trim();
-  const parsedVat = rawVat !== undefined && rawVat !== "" ? Number(rawVat) : 19;
-  const vatRate =
-    Number.isFinite(parsedVat) && parsedVat >= 0 && parsedVat <= 100
-      ? round2(parsedVat)
+  const rawVat = (
+    process.env.RENTA_ISSUER_VAT_RATE ?? process.env.RENTA_VAT_RATE
+  )?.trim();
+  const parsedEnvVat =
+    rawVat !== undefined && rawVat !== "" ? Number(rawVat) : 19;
+  const envVatRate =
+    Number.isFinite(parsedEnvVat) && parsedEnvVat >= 0 && parsedEnvVat <= 100
+      ? round2(parsedEnvVat)
       : 19;
+
+  const name = overrides?.issuerName?.trim() || envName;
+  const cui = overrides?.issuerCui?.trim() || envCui;
+  const address = overrides?.issuerAddress?.trim() || envAddress;
+
+  const overrideVat =
+    overrides?.vatRate !== null && overrides?.vatRate !== undefined
+      ? Number(overrides.vatRate)
+      : NaN;
+  const vatRate =
+    Number.isFinite(overrideVat) && overrideVat >= 0 && overrideVat <= 100
+      ? round2(overrideVat)
+      : envVatRate;
 
   const oblioConfigured = Boolean(
     process.env.OBLIO_EMAIL?.trim() && process.env.OBLIO_API_SECRET?.trim()
@@ -64,6 +95,7 @@ export function getIssuerConfig(): IssuerConfig {
   return {
     name,
     cui,
+    address,
     vatRate,
     provider: oblioConfigured ? "oblio" : "internal",
     oblioConfigured,
@@ -150,20 +182,41 @@ function formatMoney(amount: number): string {
  * Această ieșire poate fi inspectată în panoul de facturi, descărcată ca `.xml`
  * sau transmisă ulterior către SPV ANAF / Oblio / SmartBill.
  */
-export function generateEFacturaXmlPreview(invoice: InvoiceRecord): string {
+export function generateEFacturaXmlPreview(
+  invoice: InvoiceRecord,
+  issuerOverrides?: IssuerConfigOverride
+): string {
+  const resolvedIssuer = getIssuerConfig(issuerOverrides);
   const issueDate = formatIsoDateOnly(invoice.issued_at);
   const currency = escapeXml(invoice.currency || "RON");
   const invoiceNumber = escapeXml(invoice.invoice_number);
-  const issuerName = escapeXml(invoice.issuer_name);
-  const issuerCui = escapeXml(invoice.issuer_cui);
+  const issuerName = escapeXml(
+    issuerOverrides?.issuerName?.trim() ||
+      invoice.issuer_name ||
+      resolvedIssuer.name
+  );
+  const issuerCui = escapeXml(
+    issuerOverrides?.issuerCui?.trim() ||
+      invoice.issuer_cui ||
+      resolvedIssuer.cui
+  );
+  const issuerAddress = escapeXml(
+    issuerOverrides?.issuerAddress?.trim() || resolvedIssuer.address
+  );
   const clientName = escapeXml(invoice.client_name);
   const clientCui = escapeXml(invoice.client_cui || "0000000000000");
   const clientAddress = escapeXml(invoice.client_address || "România");
   const subtotal = formatMoney(invoice.subtotal_ron);
-  const vatRate = formatMoney(invoice.vat_rate);
+  const effectiveVatRate =
+    issuerOverrides?.vatRate !== null &&
+    issuerOverrides?.vatRate !== undefined &&
+    Number.isFinite(Number(issuerOverrides.vatRate))
+      ? Number(issuerOverrides.vatRate)
+      : invoice.vat_rate;
+  const vatRate = formatMoney(effectiveVatRate);
   const vatAmount = formatMoney(invoice.vat_amount_ron);
   const total = formatMoney(invoice.total_ron);
-  const taxCategoryId = invoice.vat_rate > 0 ? "S" : "Z";
+  const taxCategoryId = effectiveVatRate > 0 ? "S" : "Z";
 
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
@@ -179,7 +232,7 @@ export function generateEFacturaXmlPreview(invoice: InvoiceRecord): string {
     `  <cac:AccountingSupplierParty>`,
     `    <cac:Party>`,
     `      <cac:PostalAddress>`,
-    `        <cbc:StreetName>Sediu Social Operator Marketplace</cbc:StreetName>`,
+    `        <cbc:StreetName>${issuerAddress}</cbc:StreetName>`,
     `        <cbc:CityName>București</cbc:CityName>`,
     `        <cac:Country>`,
     `          <cbc:IdentificationCode>RO</cbc:IdentificationCode>`,
