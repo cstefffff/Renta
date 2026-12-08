@@ -224,13 +224,33 @@ export function buildMarketingUtmUrl(params: UtmUrlParams): string {
   }
 
   const rawPath = params.path?.trim() || "/";
-  const normalizedPath = /^https?:\/\//i.test(rawPath)
-    ? rawPath
-    : rawPath.startsWith("/")
-      ? rawPath
-      : `/${rawPath}`;
-
-  const url = new URL(normalizedPath, safeBase);
+  // Prevenim protocol-relative (`//evil.com`), backslash (`/\evil.com`) și inputuri
+  // malformate care ar suprascrie originea sau ar arunca TypeError în React `useMemo`.
+  let url: URL;
+  try {
+    if (
+      rawPath.startsWith("//") ||
+      rawPath.startsWith("/\\") ||
+      /[\u0000-\u001F\u007F]/.test(rawPath)
+    ) {
+      url = new URL("/", safeBase);
+    } else if (/^https?:\/\//i.test(rawPath)) {
+      const candidate = new URL(rawPath);
+      url =
+        candidate.origin === safeBase
+          ? candidate
+          : new URL("/", safeBase);
+    } else {
+      const normalizedPath = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+      const candidate = new URL(normalizedPath, safeBase);
+      url =
+        candidate.origin === safeBase
+          ? candidate
+          : new URL("/", safeBase);
+    }
+  } catch {
+    url = new URL("/", safeBase);
+  }
 
   const source = normalizeUtmValue(params.source ?? "");
   const medium = normalizeUtmValue(params.medium ?? "");

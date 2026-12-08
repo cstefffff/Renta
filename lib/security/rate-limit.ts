@@ -15,16 +15,29 @@
 
 interface RateLimitEntry {
   timestamps: number[];
+  windowMs: number;
 }
 
 const store = new Map<string, RateLimitEntry>();
 let lastCleanupMs = Date.now();
 const CLEANUP_INTERVAL_MS = 5 * 60 * 1000; // Curățare memorie la fiecare 5 minute
+const MAX_STORE_SIZE = 10_000; // Plafon anti-exhaustion memorie pe atacuri cu chei random
 
 export interface RateLimitResult {
   allowed: boolean;
   remaining: number;
   retryAfterSeconds: number;
+}
+
+function purgeExpiredEntries(now: number): void {
+  for (const [k, entry] of store.entries()) {
+    const active = entry.timestamps.filter((t) => now - t < entry.windowMs);
+    if (active.length === 0) {
+      store.delete(k);
+    } else {
+      entry.timestamps = active;
+    }
+  }
 }
 
 /**
@@ -40,22 +53,28 @@ export function checkRateLimit(
   windowMs: number
 ): RateLimitResult {
   const now = Date.now();
+  const safeWindowMs = Math.max(1_000, windowMs);
 
-  // Curățare periodică a cheilor expirate pentru a preveni creșterea memoriei (Memory Leak prevention)
-  if (now - lastCleanupMs > CLEANUP_INTERVAL_MS) {
+  // Curățare periodică folosind fereastra proprie fiecărei chei (`entry.windowMs`),
+  // evitând ștergerea prematură a ferestrelor lungi (OTP/KYB) de către cele scurte (login).
+  if (now - lastCleanupMs > CLEANUP_INTERVAL_MS || store.size >= MAX_STORE_SIZE) {
     lastCleanupMs = now;
-    for (const [k, v] of store.entries()) {
-      const active = v.timestamps.filter((t) => now - t < windowMs);
-      if (active.length === 0) {
-        store.delete(k);
-      } else {
-        v.timestamps = active;
+    purgeExpiredEntries(now);
+
+    // Dacă store-ul depășește în continuare plafonul, evacuăm cele mai vechi chei (FIFO)
+    if (store.size >= MAX_STORE_SIZE) {
+      const toEvict = store.size - Math.floor(MAX_STORE_SIZE * 0.8);
+      let evicted = 0;
+      for (const oldestKey of store.keys()) {
+        if (evicted >= toEvict) break;
+        store.delete(oldestKey);
+        evicted += 1;
       }
     }
   }
 
   const existing = store.get(key);
-  const windowStart = now - windowMs;
+  const windowStart = now - safeWindowMs;
   const activeTimestamps = existing
     ? existing.timestamps.filter((t) => t > windowStart)
     : [];
@@ -64,9 +83,9 @@ export function checkRateLimit(
     const oldestInWindow = activeTimestamps[0] ?? now;
     const retryAfterSeconds = Math.max(
       1,
-      Math.ceil((oldestInWindow + windowMs - now) / 1000)
+      Math.ceil((oldestInWindow + safeWindowMs - now) / 1000)
     );
-    store.set(key, { timestamps: activeTimestamps });
+    store.set(key, { timestamps: activeTimestamps, windowMs: safeWindowMs });
     return {
       allowed: false,
       remaining: 0,
@@ -75,7 +94,7 @@ export function checkRateLimit(
   }
 
   activeTimestamps.push(now);
-  store.set(key, { timestamps: activeTimestamps });
+  store.set(key, { timestamps: activeTimestamps, windowMs: safeWindowMs });
 
   return {
     allowed: true,

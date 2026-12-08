@@ -423,7 +423,7 @@ export async function getUserBanStatus(userId: string): Promise<UserBanStatus> {
   try {
     const { data, error } = await supabase
       .from("profile_private")
-      .select("is_banned, banned_reason, banned_at, banned_until, banned_by")
+      .select("is_banned, banned_reason, banned_at, banned_until")
       .eq("id", userId)
       .maybeSingle();
 
@@ -443,10 +443,53 @@ export async function getUserBanStatus(userId: string): Promise<UserBanStatus> {
       reason: data.banned_reason ? String(data.banned_reason) : null,
       bannedAt: data.banned_at ? String(data.banned_at) : null,
       bannedUntil,
-      bannedBy: data.banned_by ? String(data.banned_by) : null,
+      bannedBy: null,
     };
   } catch {
     return emptyStatus;
+  }
+}
+
+/**
+ * Verifică centralizat dacă un utilizator are rol activ de administrator
+ * (`role === 'admin'` ȘI nu este suspendat activ în `public.profile_private`).
+ * Funcționează cu fallback grațios dacă Migrația 011 nu a fost încă rulată.
+ */
+export async function isActiveAdminUser(userId: string): Promise<boolean> {
+  if (!userId || userId.trim() === "") {
+    return false;
+  }
+  try {
+    const supabase = await createClient();
+    if (!supabase) return false;
+
+    const { data, error } = await supabase
+      .from("profile_private")
+      .select("role, is_banned, banned_until")
+      .eq("id", userId)
+      .maybeSingle();
+
+    if (!error && data) {
+      if (data.role !== "admin") return false;
+      return !isBanCurrentlyActive(
+        Boolean(data.is_banned),
+        data.banned_until ? String(data.banned_until) : null
+      );
+    }
+
+    // Fallback grațios dacă coloanele `is_banned`/`banned_until` (Migrația 011) lipsesc
+    if (error && (error.code === "42703" || error.code === "PGRST204")) {
+      const fallback = await supabase
+        .from("profile_private")
+        .select("role")
+        .eq("id", userId)
+        .maybeSingle();
+      return fallback.data?.role === "admin";
+    }
+
+    return false;
+  } catch {
+    return false;
   }
 }
 

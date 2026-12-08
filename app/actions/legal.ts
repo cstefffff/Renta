@@ -3,13 +3,16 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getSupabaseEnv } from "@/lib/supabase/config";
+import { checkRateLimit } from "@/lib/security/rate-limit";
 import {
   calculateVatBreakdown,
   getIssuerConfig,
 } from "@/lib/invoicing/provider";
 import {
+  assertAccountActiveForWrite,
   computeBookingFinancials,
   getPlatformSettings,
+  isActiveAdminUser,
 } from "@/lib/platform/settings";
 import type {
   ActionResponse,
@@ -39,6 +42,9 @@ import type {
  *   și starea RO e-Factura, cu tratare grațioasă (`migrationMissing`) dacă
  *   migrația `007_legal_gdpr_and_invoicing.sql` nu a fost rulată încă.
  */
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const MIGRATION_MISSING_MESSAGE =
   "Tabelele și funcțiile din Faza 14 nu au fost create încă în Supabase. Rulează fișierul supabase/migrations/007_legal_gdpr_and_invoicing.sql în Supabase SQL Editor și reîncearcă.";
@@ -168,7 +174,20 @@ export async function exportMyGdprDataAction(): Promise<
     );
   }
 
-  // Executăm interogările în paralel (`Promise.all` — similar cu `CompletableFuture.allOf` în Java)
+  const rl = checkRateLimit(`gdpr:export:${user.id}`, 3, 10 * 60_000);
+  if (!rl.allowed) {
+    return errorResponse(
+      `Ai generat deja mai multe exporturi GDPR. Așteaptă ${rl.retryAfterSeconds} secunde.`
+    );
+  }
+
+  // Executăm interogările în paralel (`Promise.all` — similar cu `CompletableFuture.allOf` în Java).
+  // IMPORTANT SECURITATE: pe `profile_private` proiectăm EXCLUSIV coloanele utilizatorului,
+  // niciodată câmpuri administrative interne (`admin_notes`, `banned_by`, `role`).
+  const privateColsWithM12 =
+    "id, phone, company_cui, phone_verified, marketing_opt_in, marketing_opt_in_updated_at, is_banned, banned_reason, banned_at, banned_until, updated_at";
+  const privateColsBasic = "id, phone, company_cui, phone_verified, updated_at";
+
   const [
     profileRes,
     profilePrivateRes,
@@ -180,11 +199,24 @@ export async function exportMyGdprDataAction(): Promise<
     notificationsRes,
   ] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
-    supabase
-      .from("profile_private")
-      .select("*")
-      .eq("id", user.id)
-      .maybeSingle(),
+    (async () => {
+      const full = await supabase
+        .from("profile_private")
+        .select(privateColsWithM12)
+        .eq("id", user.id)
+        .maybeSingle();
+      if (
+        full.error &&
+        (full.error.code === "42703" || full.error.code === "PGRST204")
+      ) {
+        return supabase
+          .from("profile_private")
+          .select(privateColsBasic)
+          .eq("id", user.id)
+          .maybeSingle();
+      }
+      return full;
+    })(),
     supabase
       .from("listings")
       .select("*")
@@ -208,7 +240,7 @@ export async function exportMyGdprDataAction(): Promise<
     supabase
       .from("invoices")
       .select("*")
-      .or(`owner_id.eq.${user.id},renter_id.eq.${user.id}`)
+      .eq("owner_id", user.id)
       .order("issued_at", { ascending: false }),
     supabase
       .from("notifications")
@@ -366,40 +398,32 @@ export async function issueCommissionInvoiceAction(
     );
   }
 
-  if (!bookingId || !bookingId.trim()) {
-    return errorResponse("ID-ul rezervării lipsește.");
-  }
-
-  // 1. Verificăm idempotent dacă există deja o factură emisă pentru această rezervare
-  const { data: existingInvoice, error: existingErr } = await supabase
-    .from("invoices")
-    .select("*")
-    .eq("booking_id", bookingId)
-    .maybeSingle();
-
-  if (existingErr) {
-    if (isMissingMigration007Error(existingErr)) {
-      return errorResponse(MIGRATION_MISSING_MESSAGE);
-    }
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
     return errorResponse(
-      `Eroare la verificarea facturii existente: ${existingErr.message}`
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate emite facturi."
     );
   }
 
-  if (existingInvoice) {
-    return successResponse(
-      `Factura ${existingInvoice.invoice_number} a fost deja emisă pentru această rezervare.`,
-      normalizeInvoiceRow(existingInvoice)
+  const rl = checkRateLimit(`invoice:issue:${user.id}`, 10, 5 * 60_000);
+  if (!rl.allowed) {
+    return errorResponse(
+      `Prea multe cereri de emitere factură. Așteaptă ${rl.retryAfterSeconds} secunde.`
     );
   }
 
-  // 2. Încărcăm rezervarea și validăm drepturile proprietarului
+  if (!bookingId || !UUID_REGEX.test(bookingId.trim())) {
+    return errorResponse("Identificatorul rezervării nu este valid.");
+  }
+
+  // 1. Încărcăm ÎNTÂI rezervarea și validăm drepturile proprietarului + statusul finalizat
   const { data: booking, error: bookingErr } = await supabase
     .from("bookings")
     .select(
       "id, booking_code, renter_id, owner_id, total_price_ron, platform_fee_ron, status"
     )
-    .eq("id", bookingId)
+    .eq("id", bookingId.trim())
     .maybeSingle();
 
   if (bookingErr || !booking) {
@@ -409,6 +433,36 @@ export async function issueCommissionInvoiceAction(
   if (booking.owner_id !== user.id) {
     return errorResponse(
       "Doar proprietarul obiectului poate emite factura de comision pentru această rezervare."
+    );
+  }
+
+  if (booking.status !== "completed") {
+    return errorResponse(
+      "Factura de comision poate fi emisă doar după finalizarea închirierii."
+    );
+  }
+
+  // 2. Verificăm idempotent dacă există deja o factură emisă pentru această rezervare
+  const { data: existingInvoice, error: existingErr } = await supabase
+    .from("invoices")
+    .select("*")
+    .eq("booking_id", booking.id)
+    .eq("owner_id", user.id)
+    .maybeSingle();
+
+  if (existingErr) {
+    if (isMissingMigration007Error(existingErr)) {
+      return errorResponse(MIGRATION_MISSING_MESSAGE);
+    }
+    return errorResponse(
+      "Nu am putut verifica starea facturii. Încearcă din nou."
+    );
+  }
+
+  if (existingInvoice) {
+    return successResponse(
+      `Factura ${existingInvoice.invoice_number} a fost deja emisă pentru această rezervare.`,
+      normalizeInvoiceRow(existingInvoice)
     );
   }
 
@@ -515,9 +569,7 @@ export async function issueCommissionInvoiceAction(
       }
     }
     return errorResponse(
-      `Nu am putut emite factura de comision: ${
-        insertErr?.message ?? "Răspuns gol de la baza de date"
-      }`
+      "Nu am putut emite factura de comision în acest moment. Încearcă din nou."
     );
   }
 
@@ -561,10 +613,12 @@ export async function getMyInvoicesAction(): Promise<{
     return { invoices: [] };
   }
 
+  // Facturile de comision sunt între RentA SRL și proprietar: le expunem strict
+  // proprietarului pentru a nu dezvălui CUI-ul / adresa fiscală a acestuia către chiriaș.
   const { data, error } = await supabase
     .from("invoices")
     .select("*")
-    .or(`owner_id.eq.${user.id},renter_id.eq.${user.id}`)
+    .eq("owner_id", user.id)
     .order("issued_at", { ascending: false });
 
   if (error) {
@@ -587,7 +641,8 @@ export async function getMyInvoicesAction(): Promise<{
 export async function getInvoiceByIdAction(
   invoiceId: string
 ): Promise<InvoiceRecord | null> {
-  if (!invoiceId || !invoiceId.trim()) {
+  const cleanId = (invoiceId ?? "").trim();
+  if (!cleanId || !UUID_REGEX.test(cleanId)) {
     return null;
   }
 
@@ -612,10 +667,15 @@ export async function getInvoiceByIdAction(
   const { data, error } = await supabase
     .from("invoices")
     .select("*")
-    .eq("id", invoiceId)
+    .eq("id", cleanId)
     .maybeSingle();
 
   if (error || !data) {
+    return null;
+  }
+
+  // Defense-in-depth: doar proprietarul facturii sau un administrator activ o pot accesa
+  if (data.owner_id !== user.id && !(await isActiveAdminUser(user.id))) {
     return null;
   }
 

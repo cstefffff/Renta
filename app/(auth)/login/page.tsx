@@ -33,9 +33,16 @@ export default function LoginPage() {
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setLoading(true);
     setErrorMsg(null);
 
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setErrorMsg(
+        "Nu există conexiune la internet. Verifică rețeaua și încearcă din nou."
+      );
+      return;
+    }
+
+    setLoading(true);
     const formData = new FormData(event.currentTarget);
 
     try {
@@ -47,8 +54,21 @@ export default function LoginPage() {
         router.push("/profil");
         router.refresh();
       }
-    } catch {
-      // Dacă signInAction apelează redirect(), Next.js navighează automat
+    } catch (err) {
+      // Dacă signInAction apelează redirect(), Next.js aruncă o eroare internă NEXT_REDIRECT
+      const digest =
+        typeof err === "object" && err !== null && "digest" in err
+          ? String((err as { digest?: unknown }).digest ?? "")
+          : "";
+      if (digest.startsWith("NEXT_REDIRECT")) {
+        return;
+      }
+
+      setErrorMsg(
+        typeof navigator !== "undefined" && !navigator.onLine
+          ? "Nu există conexiune la internet. Verifică rețeaua și încearcă din nou."
+          : "Nu am putut contacta serverul. Verifică conexiunea la internet și încearcă din nou."
+      );
     } finally {
       setLoading(false);
     }

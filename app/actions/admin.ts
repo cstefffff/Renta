@@ -4,10 +4,13 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getFallbackTaxonomy } from "@/lib/taxonomy/server";
 import {
+  assertAccountActiveForWrite,
   buildDefaultPlatformSettings,
   getPlatformSettings,
   isBanCurrentlyActive,
 } from "@/lib/platform/settings";
+import { checkRateLimit } from "@/lib/security/rate-limit";
+import { sanitizeSafeHref } from "@/lib/security/url";
 import { CATEGORY_SLUG_REGEX } from "@/lib/validations/listings";
 import type {
   AccountType,
@@ -1326,6 +1329,21 @@ export async function reportListingAction(
     );
   }
 
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate trimite raportări."
+    );
+  }
+
+  const rl = checkRateLimit(`listing:report:${user.id}`, 5, 10 * 60_000);
+  if (!rl.allowed) {
+    return errorResponse(
+      `Ai trimis prea multe raportări într-un timp scurt. Așteaptă ${rl.retryAfterSeconds} secunde.`
+    );
+  }
+
   // Verificăm că anunțul există și că utilizatorul nu își raportează propriul anunț
   const { data: listing, error: listingError } = await supabase
     .from("listings")
@@ -1354,7 +1372,7 @@ export async function reportListingAction(
       return errorResponse(MIGRATION_008_MISSING_MESSAGE);
     }
     return errorResponse(
-      insertError.message || "Nu am putut înregistra raportarea anunțului."
+      "Nu am putut înregistra raportarea anunțului. Încearcă din nou."
     );
   }
 
@@ -1737,13 +1755,12 @@ export async function adminSendSystemNotificationAction(
   if (cleanActionUrl.length > 500) {
     return errorResponse("Link-ul de acțiune nu poate depăși 500 de caractere.");
   }
-  if (
-    cleanActionUrl &&
-    !cleanActionUrl.startsWith("/") &&
-    !cleanActionUrl.startsWith("https://")
-  ) {
+  const safeActionUrl = cleanActionUrl
+    ? sanitizeSafeHref(cleanActionUrl, { allowExternal: true, allowHttp: false })
+    : null;
+  if (cleanActionUrl && !safeActionUrl) {
     return errorResponse(
-      "Link-ul de acțiune trebuie să fie o cale internă (ex. /dashboard) sau un URL https://."
+      "Link-ul de acțiune trebuie să fie o cale internă (ex. /rezervarile-mele) sau un URL https:// valid."
     );
   }
 
@@ -1756,7 +1773,7 @@ export async function adminSendSystemNotificationAction(
     p_target_user_id: targetUserId,
     p_title: cleanTitle,
     p_body: cleanBody,
-    p_action_url: cleanActionUrl || null,
+    p_action_url: safeActionUrl,
   });
 
   if (error) {
@@ -2922,17 +2939,16 @@ export async function adminUpdatePlatformSettingsAction(
         "URL-ul bannerului de anunț nu poate depăși 500 de caractere."
       );
     }
-    if (
-      rawUrl.length > 0 &&
-      !rawUrl.startsWith("/") &&
-      !rawUrl.startsWith("http://") &&
-      !rawUrl.startsWith("https://")
-    ) {
+    const safeBannerUrl =
+      rawUrl.length > 0
+        ? sanitizeSafeHref(rawUrl, { allowExternal: true, allowHttp: false })
+        : null;
+    if (rawUrl.length > 0 && !safeBannerUrl) {
       return errorResponse(
-        "URL-ul bannerului trebuie să înceapă cu /, http:// sau https://."
+        "URL-ul bannerului trebuie să fie o cale internă validă (ex. /catalog) sau un URL https://."
       );
     }
-    sanitized.announcement_url = rawUrl.length > 0 ? rawUrl : null;
+    sanitized.announcement_url = safeBannerUrl;
   }
 
   if (payload.announcement_variant !== undefined) {

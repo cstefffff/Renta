@@ -6,6 +6,8 @@ import { createClient } from "@/lib/supabase/server";
 import { getSupabaseEnv } from "@/lib/supabase/config";
 import { getEmailMode, sendTransactionalEmail } from "@/lib/email/resend";
 import { isBanCurrentlyActive } from "@/lib/platform/settings";
+import { checkRateLimit } from "@/lib/security/rate-limit";
+import { sanitizeSafeHref } from "@/lib/security/url";
 import { evaluatePromoCode, normalizePromoCode } from "@/lib/marketing/promo";
 import type {
   AccountType,
@@ -1013,11 +1015,14 @@ export async function adminSendMarketingCampaignAction(
 
   const cleanSubject = String(input.subject ?? "").trim() || cleanTitle;
   const cleanCtaLabel = String(input.ctaLabel ?? "").trim() || null;
-  const cleanCtaUrl = String(input.ctaUrl ?? "").trim() || null;
+  const rawCtaUrl = String(input.ctaUrl ?? "").trim() || null;
+  const cleanCtaUrl = rawCtaUrl
+    ? sanitizeSafeHref(rawCtaUrl, { allowExternal: true, allowHttp: false })
+    : null;
 
-  if (cleanCtaUrl && !CTA_URL_REGEX.test(cleanCtaUrl)) {
+  if (rawCtaUrl && !cleanCtaUrl) {
     return errorResponse(
-      "URL-ul butonului CTA trebuie să înceapă cu `/`, `http://` sau `https://`."
+      "URL-ul butonului CTA trebuie să fie o cale internă validă (ex. /catalog) sau un URL https://."
     );
   }
 
@@ -1227,6 +1232,14 @@ export async function validatePromoCodeForBookingAction(input: {
     );
   }
 
+  // Rate limiting anti enumerare / brute-force cupoane promoționale
+  const rl = checkRateLimit(`promo:validate:${user.id}`, 15, 60_000);
+  if (!rl.allowed) {
+    return errorResponse(
+      `Ai verificat prea multe coduri promoționale. Așteaptă ${rl.retryAfterSeconds} secunde.`
+    );
+  }
+
   const normalizedCode = normalizePromoCode(input.code ?? "");
   if (!PROMO_CODE_REGEX.test(normalizedCode)) {
     return errorResponse("Codul promoțional nu este valid.");
@@ -1239,11 +1252,34 @@ export async function validatePromoCodeForBookingAction(input: {
     );
   }
 
-  const { data: promoRow, error: promoError } = await supabase
-    .from("promo_codes")
-    .select("*")
-    .eq("code", normalizedCode)
-    .maybeSingle();
+  // Încercăm întâi RPC-ul securizat `validate_promo_code_exact` (Migrația 013 — previne
+  // enumerarea tabelei `promo_codes` prin PostgREST), cu fallback grațios dacă 013 nu e rulată.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let promoRow: any = null;
+  let promoError: { code?: string; message?: string } | null = null;
+
+  const rpcRes = await supabase.rpc("validate_promo_code_exact", {
+    p_code: normalizedCode,
+  });
+
+  if (!rpcRes.error) {
+    promoRow = Array.isArray(rpcRes.data)
+      ? rpcRes.data[0] ?? null
+      : rpcRes.data ?? null;
+  } else if (
+    rpcRes.error.code === "42883" ||
+    rpcRes.error.code === "PGRST202"
+  ) {
+    const directRes = await supabase
+      .from("promo_codes")
+      .select("*")
+      .eq("code", normalizedCode)
+      .maybeSingle();
+    promoRow = directRes.data;
+    promoError = directRes.error;
+  } else {
+    promoError = rpcRes.error;
+  }
 
   // Fallback grațios dacă lipsește tabela (Migrația 012 nerulată) sau codul nu există
   if (promoError || !promoRow) {

@@ -24,6 +24,7 @@ import {
   startPayoutOnboardingAction,
   updatePayoutAccountAction,
 } from "@/app/actions/payments";
+import { isSafeExternalRedirectUrl } from "@/lib/security/url";
 import type {
   DepositStatus,
   EFacturaStatus,
@@ -256,7 +257,11 @@ export function PayoutOnboardingPanel({
       }
 
       if (res.data?.onboardingUrl) {
-        window.location.href = res.data.onboardingUrl;
+        if (isSafeExternalRedirectUrl(res.data.onboardingUrl, ["stripe.com"])) {
+          window.location.href = res.data.onboardingUrl;
+          return;
+        }
+        setErrorMsg("Link-ul de activare returnat de procesator este invalid.");
         return;
       }
 
@@ -297,7 +302,11 @@ export function PayoutOnboardingPanel({
           return;
         }
         if (res.data?.portalUrl) {
-          window.location.href = res.data.portalUrl;
+          if (isSafeExternalRedirectUrl(res.data.portalUrl, ["stripe.com"])) {
+            window.location.href = res.data.portalUrl;
+            return;
+          }
+          setErrorMsg("Link-ul portalului bancar este invalid.");
           return;
         }
         // Fallback dacă nu există un portal extern asociat contului
@@ -335,7 +344,11 @@ export function PayoutOnboardingPanel({
       }
 
       if (res.data?.portalUrl) {
-        window.location.href = res.data.portalUrl;
+        if (isSafeExternalRedirectUrl(res.data.portalUrl, ["stripe.com"])) {
+          window.location.href = res.data.portalUrl;
+          return;
+        }
+        setErrorMsg("Link-ul portalului bancar este invalid.");
         return;
       }
 

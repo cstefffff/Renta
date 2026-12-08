@@ -1,9 +1,14 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getSupabaseEnv } from "@/lib/supabase/config";
 import { checkRateLimit } from "@/lib/security/rate-limit";
+import {
+  validateSafeExternalImageUrl,
+  validateUploadedImageFile,
+} from "@/lib/security/file-validation";
 import { formatZodIssues } from "@/lib/validations/profile";
 import {
   buildCreateListingSchema,
@@ -12,6 +17,7 @@ import {
 import {
   assertAccountActiveForWrite,
   getPlatformSettings,
+  isActiveAdminUser,
 } from "@/lib/platform/settings";
 import { getActiveCategorySlugs } from "@/lib/taxonomy/server";
 import { getCategoryLabel } from "@/lib/constants/categories";
@@ -50,24 +56,21 @@ export type { CatalogFilters };
 
 const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 const FEATURED_SEARCH_SCORE_BONUS = 15;
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const PUBLIC_OWNER_SELECT =
   "id, display_name, account_type, city, bio, avatar_url, phone_verified, kyb_verified, rating_avg, rating_count";
 
 /**
- * Verifică din `public.profile_private` dacă utilizatorul autentificat are rol de administrator.
+ * Verifică din `public.profile_private` dacă utilizatorul autentificat are rol ACTIV
+ * de administrator (`role === 'admin'` ȘI nu este suspendat/banat).
  */
 async function isUserAdmin(
-  supabase: NonNullable<Awaited<ReturnType<typeof createClient>>>,
+  _supabase: NonNullable<Awaited<ReturnType<typeof createClient>>>,
   userId: string
 ): Promise<boolean> {
-  const { data } = await supabase
-    .from("profile_private")
-    .select("role")
-    .eq("id", userId)
-    .maybeSingle();
-
-  return data?.role === "admin";
+  return await isActiveAdminUser(userId);
 }
 
 /**
@@ -381,23 +384,35 @@ export async function createListingAction(
     );
   }
 
-  // Validăm fișierele foto folosind limita globală `settings.max_images_per_listing`
+  // Validăm fișierele foto pe server prin magic bytes (anti SVG/HTML/MIME spoofing)
   const maxImagesPerListing = settings.max_images_per_listing;
   const rawFiles = formData.getAll("images");
-  const validFiles: File[] = [];
+  const candidateFiles = rawFiles
+    .filter((item): item is File => item instanceof File && item.size > 0)
+    .slice(0, maxImagesPerListing);
 
-  for (const item of rawFiles) {
-    if (item instanceof File && item.size > 0) {
-      if (item.size > MAX_IMAGE_SIZE_BYTES) {
-        return errorResponse(
-          `Imaginea "${item.name}" depășește limita maximă de 5 MB per fișier.`
-        );
-      }
-      validFiles.push(item);
+  const validatedFiles: Array<{
+    buffer: Buffer;
+    contentType: "image/jpeg" | "image/png" | "image/webp";
+    ext: "jpg" | "png" | "webp";
+  }> = [];
+
+  for (const item of candidateFiles) {
+    const validated = await validateUploadedImageFile(item, MAX_IMAGE_SIZE_BYTES);
+    if (!validated.ok) {
+      return errorResponse(validated.error);
     }
+    validatedFiles.push(validated);
   }
 
-  const filesToUpload = validFiles.slice(0, maxImagesPerListing);
+  let validatedExternalUrl: string | null = null;
+  if (externalImageUrl.length > 0) {
+    const extCheck = validateSafeExternalImageUrl(externalImageUrl);
+    if (!extCheck.ok) {
+      return errorResponse(extCheck.error);
+    }
+    validatedExternalUrl = extCheck.url;
+  }
 
   const { data: createdListing, error: insertError } = await supabase
     .from("listings")
@@ -422,9 +437,7 @@ export async function createListingAction(
 
   if (insertError || !createdListing) {
     return errorResponse(
-      `Eroare la salvarea anunțului în baza de date: ${
-        insertError?.message ?? "Răspuns gol de la server"
-      }`
+      "Nu am putut salva anunțul în acest moment. Te rugăm să încerci din nou."
     );
   }
 
@@ -437,29 +450,24 @@ export async function createListingAction(
     display_order: number;
   }[] = [];
 
-  if (
-    externalImageUrl.startsWith("https://") ||
-    externalImageUrl.startsWith("http://")
-  ) {
+  if (validatedExternalUrl) {
     imageRowsToInsert.push({
       listing_id: listing.id,
       storage_path: "external-url",
-      url: externalImageUrl,
+      url: validatedExternalUrl,
       display_order: currentDisplayOrder++,
     });
   }
 
-  for (let i = 0; i < filesToUpload.length; i++) {
-    const file = filesToUpload[i];
-    const safeName = sanitizeFileName(file.name || `foto-${i + 1}.jpg`);
-    const storagePath = `${user.id}/${listing.id}/${Date.now()}-${i}-${safeName}`;
+  for (const validated of validatedFiles) {
+    const storagePath = `${user.id}/${listing.id}/${randomUUID()}.${validated.ext}`;
 
     const { error: uploadError } = await supabase.storage
       .from("listing-images")
-      .upload(storagePath, file, {
+      .upload(storagePath, validated.buffer, {
         cacheControl: "3600",
         upsert: false,
-        contentType: file.type || "image/jpeg",
+        contentType: validated.contentType,
       });
 
     if (!uploadError) {
@@ -713,20 +721,27 @@ export async function updateListingAction(
 
   if (slotsAvailable > 0) {
     const rawFiles = formData.getAll("images");
-    const validFiles: File[] = [];
+    const candidateFiles = rawFiles
+      .filter((item): item is File => item instanceof File && item.size > 0)
+      .slice(0, slotsAvailable);
 
-    for (const item of rawFiles) {
-      if (item instanceof File && item.size > 0) {
-        if (item.size > MAX_IMAGE_SIZE_BYTES) {
-          return errorResponse(
-            `Imaginea "${item.name}" depășește limita maximă de 5 MB per fișier.`
-          );
-        }
-        validFiles.push(item);
+    const validatedFiles: Array<{
+      buffer: Buffer;
+      contentType: "image/jpeg" | "image/png" | "image/webp";
+      ext: "jpg" | "png" | "webp";
+    }> = [];
+
+    for (const item of candidateFiles) {
+      const validated = await validateUploadedImageFile(
+        item,
+        MAX_IMAGE_SIZE_BYTES
+      );
+      if (!validated.ok) {
+        return errorResponse(validated.error);
       }
+      validatedFiles.push(validated);
     }
 
-    const filesToUpload = validFiles.slice(0, slotsAvailable);
     const newImageRows: {
       listing_id: string;
       storage_path: string;
@@ -736,17 +751,15 @@ export async function updateListingAction(
 
     const storageOwnerPrefix = String(existingListing.owner_id || user.id);
 
-    for (let i = 0; i < filesToUpload.length; i++) {
-      const file = filesToUpload[i];
-      const safeName = sanitizeFileName(file.name || `foto-${i + 1}.jpg`);
-      const storagePath = `${storageOwnerPrefix}/${listingId}/${Date.now()}-${i}-${safeName}`;
+    for (const validated of validatedFiles) {
+      const storagePath = `${storageOwnerPrefix}/${listingId}/${randomUUID()}.${validated.ext}`;
 
       const { error: uploadError } = await supabase.storage
         .from("listing-images")
-        .upload(storagePath, file, {
+        .upload(storagePath, validated.buffer, {
           cacheControl: "3600",
           upsert: false,
-          contentType: file.type || "image/jpeg",
+          contentType: validated.contentType,
         });
 
       if (!uploadError) {
@@ -766,15 +779,15 @@ export async function updateListingAction(
     }
 
     const externalImageUrl = String(formData.get("image_url") ?? "").trim();
-    if (
-      newImageRows.length < slotsAvailable &&
-      (externalImageUrl.startsWith("https://") ||
-        externalImageUrl.startsWith("http://"))
-    ) {
+    if (newImageRows.length < slotsAvailable && externalImageUrl.length > 0) {
+      const extCheck = validateSafeExternalImageUrl(externalImageUrl);
+      if (!extCheck.ok) {
+        return errorResponse(extCheck.error);
+      }
       newImageRows.push({
         listing_id: listingId,
         storage_path: "external-url",
-        url: externalImageUrl,
+        url: extCheck.url,
         display_order: nextDisplayOrder++,
       });
     }
@@ -821,8 +834,24 @@ export async function toggleListingStatusAction(
     return errorResponse("Trebuie să fii autentificat pentru această acțiune.");
   }
 
-  if (!listingId) {
-    return errorResponse("ID-ul listării lipsește.");
+  // Gardă critică anti-bypass ban: un utilizator suspendat nu își poate reactiva anunțurile!
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate modifica statusul anunțurilor."
+    );
+  }
+
+  const rl = checkRateLimit(`listing:toggle:${user.id}`, 20, 60_000);
+  if (!rl.allowed) {
+    return errorResponse(
+      `Prea multe modificări de status într-un timp scurt. Așteaptă ${rl.retryAfterSeconds} secunde.`
+    );
+  }
+
+  if (!listingId || !UUID_REGEX.test(listingId.trim())) {
+    return errorResponse("Identificatorul anunțului este invalid.");
   }
 
   if (
@@ -833,18 +862,25 @@ export async function toggleListingStatusAction(
     return errorResponse("Status invalid.");
   }
 
-  const { error } = await supabase
+  const { data: updatedRows, error } = await supabase
     .from("listings")
     .update({
       status: nextStatus,
       updated_at: new Date().toISOString(),
     })
-    .eq("id", listingId)
-    .eq("owner_id", user.id);
+    .eq("id", listingId.trim())
+    .eq("owner_id", user.id)
+    .select("id");
 
   if (error) {
     return errorResponse(
-      `Nu s-a putut actualiza statusul obiectului: ${error.message}`
+      "Nu s-a putut actualiza statusul obiectului. Încearcă din nou."
+    );
+  }
+
+  if (!updatedRows || updatedRows.length === 0) {
+    return errorResponse(
+      "Anunțul nu a fost găsit sau nu ai permisiunea de a-l modifica."
     );
   }
 
@@ -1402,7 +1438,8 @@ function sanitizeFavoriteIds(ids: unknown): string[] {
   for (const item of ids) {
     if (typeof item !== "string") continue;
     const trimmed = item.trim();
-    if (!trimmed || seen.has(trimmed)) continue;
+    // Validăm strict format UUID pentru a preveni umflarea JWT/cookie (431 Request Header Too Large)
+    if (!trimmed || !UUID_REGEX.test(trimmed) || seen.has(trimmed)) continue;
 
     seen.add(trimmed);
     cleanIds.push(trimmed);
@@ -1533,6 +1570,13 @@ export async function syncUserFavoriteIdsAction(
     return successResponse("Sincronizat local.", []);
   }
 
+  const rl = checkRateLimit(`favorites:sync:${user.id}`, 30, 60_000);
+  if (!rl.allowed) {
+    return errorResponse(
+      `Prea multe sincronizări consecutive. Așteaptă ${rl.retryAfterSeconds} secunde.`
+    );
+  }
+
   const { error: updateError } = await supabase.auth.updateUser({
     data: {
       favorite_listing_ids: cleanIds,
@@ -1541,7 +1585,7 @@ export async function syncUserFavoriteIdsAction(
 
   if (updateError) {
     return errorResponse(
-      `Nu s-a putut sincroniza lista de favorite: ${updateError.message}`
+      "Nu s-a putut sincroniza lista de favorite. Încearcă din nou."
     );
   }
 

@@ -4,13 +4,14 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getSupabaseEnv } from "@/lib/supabase/config";
 import { checkRateLimit } from "@/lib/security/rate-limit";
-import { dispatchNotification } from "@/app/actions/notifications";
+import { dispatchNotification } from "@/lib/notifications/dispatch";
 import { formatZodIssues } from "@/lib/validations/profile";
 import {
   assertAccountActiveForWrite,
   computeBookingFinancials,
   getEffectiveCommissionRateForCategory,
   getPlatformSettings,
+  isActiveAdminUser,
 } from "@/lib/platform/settings";
 import { evaluatePromoCode, normalizePromoCode } from "@/lib/marketing/promo";
 import {
@@ -105,16 +106,10 @@ export async function createBookingAction(
   }
 
   // 1B. Verificăm setările globale ale platformei (mod mentenanță / blocare rezervări noi).
-  // Administratorii rămân exceptați pentru a putea verifica fluxurile în mentenanță.
+  // Doar administratorii activi (ne-banați) rămân exceptați pentru verificări operaționale.
   const platformSettings = await getPlatformSettings();
   if (platformSettings.maintenance_mode || platformSettings.block_new_bookings) {
-    const { data: privateRoleRow } = await supabase
-      .from("profile_private")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    const isAdmin = privateRoleRow?.role === "admin";
+    const isAdmin = await isActiveAdminUser(user.id);
     if (!isAdmin) {
       return errorResponse(
         "Rezervările noi sunt temporar suspendate de administrator (mod mentenanță)."
@@ -167,6 +162,19 @@ export async function createBookingAction(
 
   const startMs = parseIsoDateUtcMs(startDate)!;
   const endMs = parseIsoDateUtcMs(endDate)!;
+
+  // Nu permitem rezervări cu data de început în trecut
+  const nowDate = new Date();
+  const todayUtcMs = Date.UTC(
+    nowDate.getUTCFullYear(),
+    nowDate.getUTCMonth(),
+    nowDate.getUTCDate()
+  );
+  if (startMs < todayUtcMs) {
+    return errorResponse(
+      "Data de preluare (început) nu poate fi în trecut. Alege ziua curentă sau o dată viitoare."
+    );
+  }
 
   // 4. Încărcăm obiectul din `public.listings` (inclusiv `category` pt. comisionul pe categorie)
   const { data: listing, error: listingError } = await supabase
@@ -226,11 +234,33 @@ export async function createBookingAction(
       );
     }
 
-    const { data: promoRow, error: promoError } = await supabase
-      .from("promo_codes")
-      .select("*")
-      .eq("code", normalizedPromoCode)
-      .maybeSingle();
+    // Folosim RPC-ul securizat `validate_promo_code_exact` (Migrația 013) cu fallback
+    // grațios la `from("promo_codes")` dacă Migrația 013 nu a fost încă aplicată.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let promoRow: any = null;
+    let promoError: { code?: string; message?: string } | null = null;
+
+    const rpcPromo = await supabase.rpc("validate_promo_code_exact", {
+      p_code: normalizedPromoCode,
+    });
+    if (!rpcPromo.error) {
+      promoRow = Array.isArray(rpcPromo.data)
+        ? rpcPromo.data[0] ?? null
+        : rpcPromo.data ?? null;
+    } else if (
+      rpcPromo.error.code === "42883" ||
+      rpcPromo.error.code === "PGRST202"
+    ) {
+      const directPromo = await supabase
+        .from("promo_codes")
+        .select("*")
+        .eq("code", normalizedPromoCode)
+        .maybeSingle();
+      promoRow = directPromo.data;
+      promoError = directPromo.error;
+    } else {
+      promoError = rpcPromo.error;
+    }
 
     if (promoError || !promoRow) {
       return errorResponse(
@@ -293,20 +323,42 @@ export async function createBookingAction(
     commissionRatePct
   );
 
-  // 6. Verificăm suprapunerea cu rezervări deja confirmate
-  const { data: overlappingBookings } = await supabase
-    .from("bookings")
-    .select("id, booking_code, start_date, end_date")
-    .eq("listing_id", listingId)
-    .eq("status", "confirmed")
-    .lte("start_date", endDate)
-    .gte("end_date", startDate);
+  // 6. Verificăm suprapunerea cu TOATE rezervările confirmate ale obiectului
+  // folosind RPC-ul `get_listing_unavailable_ranges` (nu direct `bookings` sub RLS,
+  // unde chiriașul nou nu vede rezervările confirmate ale altor chiriași).
+  const { data: unavailableRanges, error: rangesError } = await supabase.rpc(
+    "get_listing_unavailable_ranges",
+    { p_listing_id: listingId }
+  );
 
-  if (overlappingBookings && overlappingBookings.length > 0) {
-    const conflict = overlappingBookings[0];
-    return errorResponse(
-      `Obiectul este deja rezervat și confirmat în intervalul ${conflict.start_date} — ${conflict.end_date}. Te rugăm să alegi alte zile.`
+  if (!rangesError && Array.isArray(unavailableRanges)) {
+    const conflict = unavailableRanges.find(
+      (range: { start_date?: string; end_date?: string }) =>
+        typeof range.start_date === "string" &&
+        typeof range.end_date === "string" &&
+        range.start_date <= endDate &&
+        range.end_date >= startDate
     );
+    if (conflict) {
+      return errorResponse(
+        `Obiectul este deja rezervat și confirmat în intervalul ${conflict.start_date} — ${conflict.end_date}. Te rugăm să alegi alte zile.`
+      );
+    }
+  } else {
+    const { data: overlappingBookings } = await supabase
+      .from("bookings")
+      .select("id, booking_code, start_date, end_date")
+      .eq("listing_id", listingId)
+      .eq("status", "confirmed")
+      .lte("start_date", endDate)
+      .gte("end_date", startDate);
+
+    if (overlappingBookings && overlappingBookings.length > 0) {
+      const conflict = overlappingBookings[0];
+      return errorResponse(
+        `Obiectul este deja rezervat și confirmat în intervalul ${conflict.start_date} — ${conflict.end_date}. Te rugăm să alegi alte zile.`
+      );
+    }
   }
 
   // 7. Safety Upsert pentru profilul chiriașului (doar coloane publice!)
@@ -405,20 +457,32 @@ export async function createBookingAction(
       );
     }
     return errorResponse(
-      `Eroare la înregistrarea cererii de rezervare: ${
-        insertError?.message ?? "Răspuns gol de la baza de date"
-      }`
+      "Nu am putut înregistra cererea de rezervare în acest moment. Încearcă din nou."
     );
   }
 
-  // 8B. Incrementăm atomic contorul `uses_count` al codului promoțional (Faza 19)
+  // 8B. Incrementăm atomic contorul `uses_count` al codului promoțional (anti race-condition)
   if (appliedPromoCode) {
-    try {
-      await supabase.rpc("increment_promo_code_usage", {
-        p_code: appliedPromoCode,
-      });
-    } catch {
-      // Non-blocant: nu invalidăm o rezervare deja salvată dacă RPC-ul lipsește
+    const { data: incremented, error: promoIncError } = await supabase.rpc(
+      "increment_promo_code_usage",
+      { p_code: appliedPromoCode }
+    );
+
+    const rpcMissing =
+      promoIncError &&
+      (promoIncError.code === "42883" || promoIncError.code === "PGRST202");
+
+    if (!rpcMissing && (promoIncError || incremented === false)) {
+      // Dacă limita `max_uses` tocmai a fost atinsă concurent, anulăm rezervarea imediat
+      await supabase
+        .from("bookings")
+        .update({ status: "cancelled" })
+        .eq("id", createdBooking.id)
+        .eq("renter_id", user.id);
+
+      return errorResponse(
+        "Codul promoțional tocmai a atins limita maximă de utilizări sau a expirat. Încearcă fără cod sau folosește alt cupon."
+      );
     }
   }
 
@@ -503,6 +567,21 @@ export async function updateBookingStatusAction(
 
   if (!user) {
     return errorResponse("Trebuie să fii autentificat pentru această acțiune.");
+  }
+
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate actualiza rezervări."
+    );
+  }
+
+  const rl = checkRateLimit(`booking:status:${user.id}`, 20, 60_000);
+  if (!rl.allowed) {
+    return errorResponse(
+      `Prea multe modificări de status într-un timp scurt. Așteaptă ${rl.retryAfterSeconds} secunde.`
+    );
   }
 
   if (!bookingId) {
@@ -598,7 +677,7 @@ export async function updateBookingStatusAction(
       );
     }
     return errorResponse(
-      `Eroare la actualizarea statusului rezervării: ${updateError.message}`
+      "Nu am putut actualiza statusul rezervării. Încearcă din nou."
     );
   }
 

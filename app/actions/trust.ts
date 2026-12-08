@@ -1,12 +1,16 @@
 "use server";
 
-import { createHash, randomInt } from "crypto";
+import { createHash, createHmac, randomInt, randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getSupabaseEnv } from "@/lib/supabase/config";
 import { checkRateLimit } from "@/lib/security/rate-limit";
-import { assertAccountActiveForWrite } from "@/lib/platform/settings";
-import { dispatchNotification } from "@/app/actions/notifications";
+import { validateUploadedImageFile } from "@/lib/security/file-validation";
+import {
+  assertAccountActiveForWrite,
+  isActiveAdminUser,
+} from "@/lib/platform/settings";
+import { dispatchNotification } from "@/lib/notifications/dispatch";
 import type {
   AccountType,
   ActionResponse,
@@ -52,12 +56,8 @@ const PUBLIC_PARTICIPANT_SELECT =
   "id, display_name, account_type, city, avatar_url, phone_verified, kyb_verified, rating_avg, rating_count";
 
 const MAX_HANDOVER_FILES = 4;
+const MAX_HANDOVER_TOTAL_PER_BOOKING = 20;
 const MAX_HANDOVER_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
-const ALLOWED_HANDOVER_MIME_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-]);
 
 const VALID_DISPUTE_REASONS = new Set<DisputeReason>([
   "damage",
@@ -128,13 +128,21 @@ function normalizeRomanianPhone(rawPhone: string): string | null {
 }
 
 /**
- * Generează hash-ul SHA-256 al codului OTP legat de utilizator și numărul de telefon
- * (echivalent cu `MessageDigest.getInstance("SHA-256")` în Java).
+ * Generează hash-ul criptografic al codului OTP legat de utilizator și telefon.
+ * Folosește HMAC-SHA256 cu secret server-side (`OTP_HMAC_SECRET` / `SUPABASE_SERVICE_ROLE_KEY`)
+ * atunci când este disponibil, prevenind pre-calcularea hash-ului din client.
  */
 function hashOtpCode(userId: string, phone: string, code: string): string {
-  return createHash("sha256")
-    .update(`renta-otp-v1:${userId}:${phone}:${code}`)
-    .digest("hex");
+  const payload = `renta-otp-v1:${userId}:${phone}:${code}`;
+  const serverSecret =
+    process.env.OTP_HMAC_SECRET?.trim() ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+
+  if (serverSecret) {
+    return createHmac("sha256", serverSecret).update(payload).digest("hex");
+  }
+
+  return createHash("sha256").update(payload).digest("hex");
 }
 
 /**
@@ -249,6 +257,14 @@ export async function requestPhoneOtpAction(
     );
   }
 
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate solicita coduri de verificare."
+    );
+  }
+
   // Rate limiting: maxim 5 cereri OTP la 5 minute per utilizator
   const rl = checkRateLimit(`otp:req:${user.id}`, 5, 5 * 60_000);
   if (!rl.allowed) {
@@ -284,12 +300,19 @@ export async function requestPhoneOtpAction(
       return errorResponse(MIGRATION_005_MISSING_MESSAGE);
     }
     return errorResponse(
-      `Nu am putut genera codul OTP: ${insertError.message}`
+      "Nu am putut genera codul OTP în acest moment. Te rugăm să încerci din nou."
     );
   }
 
-  // În modul Sandbox gratuit (fără gateway SMS plătit), returnăm codul `devOtpCode`
-  // pentru a permite testarea completă a fluxului end-to-end.
+  // IMPORTANT SECURITATE: Nu expunem NICIODATĂ `devOtpCode` în producție!
+  // În dezvoltare locală, returnăm codul de testare pentru verificarea fluxului end-to-end.
+  const isProd = process.env.NODE_ENV === "production";
+  if (isProd) {
+    return errorResponse(
+      "Verificarea prin SMS este în curs de activare pe producție. Te rugăm să revii în curând."
+    );
+  }
+
   return successResponse(
     `Codul OTP de 6 cifre a fost generat pentru ${normalizedPhone} (valabil ${expiresInMinutes} minute).`,
     {
@@ -328,6 +351,14 @@ export async function verifyPhoneOtpAction(
     );
   }
 
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate confirma codul de verificare."
+    );
+  }
+
   const rl = checkRateLimit(`otp:verify:${user.id}`, 10, 5 * 60_000);
   if (!rl.allowed) {
     return errorResponse(
@@ -360,7 +391,7 @@ export async function verifyPhoneOtpAction(
       return errorResponse(MIGRATION_005_MISSING_MESSAGE);
     }
     return errorResponse(
-      `Eroare la verificarea codului OTP: ${rpcError.message}`
+      "Nu am putut verifica codul OTP în acest moment. Încearcă din nou."
     );
   }
 
@@ -402,6 +433,14 @@ export async function verifyCompanyAnafAction(
   if (authError || !user) {
     return errorResponse(
       "Trebuie să fii autentificat pentru a verifica firma în registrul ANAF."
+    );
+  }
+
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate solicita verificarea firmei."
     );
   }
 
@@ -457,15 +496,27 @@ export async function verifyCompanyAnafAction(
 
       const generalData = payload?.found?.[0]?.date_generale;
       if (generalData && (generalData.denumire || generalData.adresa)) {
+        const stare = String(
+          generalData.stare_inregistrare ?? "INREGISTRAT"
+        ).trim();
+        const stareUpper = stare.toUpperCase();
+        if (
+          stareUpper.includes("RADIAT") ||
+          stareUpper.includes("RADIERE") ||
+          stareUpper.includes("INACTIV")
+        ) {
+          return errorResponse(
+            `Firma asociată CUI-ului ${digits} apare ca inactivă sau radiată în registrul ANAF (${stare}).`
+          );
+        }
+
         result = {
           cui: String(generalData.cui ?? digits),
           denumire: String(
             generalData.denumire ?? `Firmă CUI ${digits}`
           ).trim(),
           adresa: String(generalData.adresa ?? "Sediu înregistrat ANAF").trim(),
-          stare: String(
-            generalData.stare_inregistrare ?? "INREGISTRAT"
-          ).trim(),
+          stare,
           source: "anaf_live",
         };
       } else if (
@@ -478,18 +529,14 @@ export async function verifyCompanyAnafAction(
       }
     }
   } catch {
-    // Timeout sau indisponibilitate temporară a serviciului ANAF:
-    // continuăm controlat cu fallback-ul bazat pe validarea matematică a cifrei de control.
+    // Indisponibilitate temporară ANAF — fail-closed mai jos
   }
 
+  // FAIL-CLOSED: Nu acordăm niciodată `kyb_verified = TRUE` fără confirmare live ANAF!
   if (!result) {
-    result = {
-      cui: digits,
-      denumire: `Firmă verificată (CUI ${digits})`,
-      adresa: "Validare prin cifră de control CUI (ANAF temporar indisponibil)",
-      stare: "VERIFICAT_CHECKSUM",
-      source: "checksum_fallback",
-    };
+    return errorResponse(
+      "Serviciul public ANAF nu a răspuns în acest moment. Nu putem confirma CUI-ul fără validare live — te rugăm să reîncerci peste câteva minute."
+    );
   }
 
   const { data: saved, error: rpcError } = await supabase.rpc(
@@ -506,7 +553,7 @@ export async function verifyCompanyAnafAction(
       return errorResponse(MIGRATION_005_MISSING_MESSAGE);
     }
     return errorResponse(
-      `Nu am putut salva verificarea firmei: ${rpcError.message}`
+      "Nu am putut salva verificarea firmei în acest moment. Încearcă din nou."
     );
   }
 
@@ -517,12 +564,10 @@ export async function verifyCompanyAnafAction(
   revalidatePath("/profil");
   revalidatePath("/catalog");
 
-  const sourceMsg =
-    result.source === "anaf_live"
-      ? `Firma ${result.denumire} (CUI ${result.cui}) a fost verificată live prin ANAF!`
-      : `CUI-ul ${result.cui} a fost validat matematic (serviciul ANAF a fost temporar indisponibil). Contul tău de firmă a fost activat.`;
-
-  return successResponse(sourceMsg, result);
+  return successResponse(
+    `Firma ${result.denumire} (CUI ${result.cui}) a fost verificată live prin ANAF!`,
+    result
+  );
 }
 
 // ============================================================================
@@ -549,6 +594,14 @@ export async function uploadHandoverProofAction(
   if (authError || !user) {
     return errorResponse(
       "Trebuie să fii autentificat pentru a încărca fotografii în procesul-verbal."
+    );
+  }
+
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate încărca probe foto."
     );
   }
 
@@ -591,23 +644,28 @@ export async function uploadHandoverProofAction(
     );
   }
 
+  // Validare server-side strictă pe magic bytes (previne SVG/HTML/MIME spoofing)
+  const validatedFiles: Array<{
+    buffer: Buffer;
+    contentType: "image/jpeg" | "image/png" | "image/webp";
+    ext: "jpg" | "png" | "webp";
+  }> = [];
+
   for (const file of files) {
-    if (!ALLOWED_HANDOVER_MIME_TYPES.has(file.type)) {
-      return errorResponse(
-        `Fișierul „${file.name}” are un format neacceptat (${file.type || "necunoscut"}). Sunt permise doar JPEG, PNG și WebP.`
-      );
+    const validated = await validateUploadedImageFile(
+      file,
+      MAX_HANDOVER_FILE_BYTES
+    );
+    if (!validated.ok) {
+      return errorResponse(validated.error);
     }
-    if (file.size > MAX_HANDOVER_FILE_BYTES) {
-      return errorResponse(
-        `Fișierul „${file.name}” depășește limita de 5 MB per fotografie.`
-      );
-    }
+    validatedFiles.push(validated);
   }
 
-  // Verificăm că utilizatorul participă efectiv la această rezervare
+  // Verificăm că utilizatorul participă efectiv la această rezervare și că statusul permite probe
   const { data: booking, error: bookingError } = await supabase
     .from("bookings")
-    .select("id, renter_id, owner_id")
+    .select("id, renter_id, owner_id, status")
     .eq("id", bookingId)
     .maybeSingle();
 
@@ -623,19 +681,36 @@ export async function uploadHandoverProofAction(
     );
   }
 
-  const uploadedProofs: HandoverProof[] = [];
-  const timestamp = Date.now();
+  if (booking.status !== "confirmed" && booking.status !== "completed") {
+    return errorResponse(
+      "Probele foto pot fi încărcate doar pentru rezervări confirmate sau finalizate."
+    );
+  }
 
-  for (let idx = 0; idx < files.length; idx++) {
-    const file = files[idx];
-    const ext = getExtensionFromMime(file.type);
-    const storagePath = `${bookingId}/${user.id}/${phase}-${timestamp}-${idx}.${ext}`;
-    const arrayBuffer = await file.arrayBuffer();
+  // Limită totală de probe foto per rezervare (anti abuz stocare)
+  const { count: existingCount } = await supabase
+    .from("handover_proofs")
+    .select("id", { count: "exact", head: true })
+    .eq("booking_id", bookingId);
+
+  if (
+    typeof existingCount === "number" &&
+    existingCount + validatedFiles.length > MAX_HANDOVER_TOTAL_PER_BOOKING
+  ) {
+    return errorResponse(
+      `O rezervare poate avea cel mult ${MAX_HANDOVER_TOTAL_PER_BOOKING} fotografii în procesul-verbal.`
+    );
+  }
+
+  const uploadedProofs: HandoverProof[] = [];
+
+  for (const validated of validatedFiles) {
+    const storagePath = `${bookingId}/${user.id}/${phase}-${randomUUID()}.${validated.ext}`;
 
     const { error: uploadError } = await supabase.storage
       .from("handover-proofs")
-      .upload(storagePath, arrayBuffer, {
-        contentType: file.type,
+      .upload(storagePath, validated.buffer, {
+        contentType: validated.contentType,
         upsert: false,
       });
 
@@ -645,7 +720,7 @@ export async function uploadHandoverProofAction(
         return errorResponse(MIGRATION_005_MISSING_MESSAGE);
       }
       return errorResponse(
-        `Eroare la încărcarea imaginii „${file.name}”: ${uploadError.message}`
+        "Nu am putut încărca fotografia în procesul-verbal. Încearcă din nou."
       );
     }
 
@@ -668,7 +743,7 @@ export async function uploadHandoverProofAction(
         return errorResponse(MIGRATION_005_MISSING_MESSAGE);
       }
       return errorResponse(
-        `Nu am putut înregistra proba foto în baza de date: ${insertError.message}`
+        "Nu am putut înregistra proba foto în baza de date. Încearcă din nou."
       );
     }
 
@@ -712,6 +787,21 @@ export async function getHandoverProofsAction(
   } = await supabase.auth.getUser();
 
   if (!user) {
+    return { proofs: [] };
+  }
+
+  // Defense-in-depth: verificăm participarea la rezervare sau rolul activ de admin
+  const { data: bookingAccess } = await supabase
+    .from("bookings")
+    .select("renter_id, owner_id")
+    .eq("id", bookingId)
+    .maybeSingle();
+
+  const isParticipant =
+    bookingAccess &&
+    (bookingAccess.renter_id === user.id || bookingAccess.owner_id === user.id);
+
+  if (!isParticipant && !(await isActiveAdminUser(user.id))) {
     return { proofs: [] };
   }
 
@@ -823,10 +913,10 @@ export async function openDisputeAction(
 
   const normalizedAmount = Math.round(claimedAmountRon * 100) / 100;
 
-  // Verificăm că utilizatorul participă la rezervare (`renter_id` sau `owner_id`)
+  // Verificăm că utilizatorul participă la rezervare (`renter_id` sau `owner_id`) și statusul permite dispută
   const { data: booking, error: bookingError } = await supabase
     .from("bookings")
-    .select("id, renter_id, owner_id")
+    .select("id, renter_id, owner_id, status")
     .eq("id", bookingId)
     .maybeSingle();
 
@@ -839,6 +929,12 @@ export async function openDisputeAction(
   if (booking.renter_id !== user.id && booking.owner_id !== user.id) {
     return errorResponse(
       "Doar chiriașul sau proprietarul acestei rezervări poate deschide o dispută."
+    );
+  }
+
+  if (booking.status !== "confirmed" && booking.status !== "completed") {
+    return errorResponse(
+      "Poți deschide o dispută doar pentru o rezervare confirmată sau finalizată."
     );
   }
 
@@ -865,16 +961,17 @@ export async function openDisputeAction(
       );
     }
     return errorResponse(
-      `Nu am putut înregistra disputa: ${insertError.message}`
+      "Nu am putut înregistra disputa în acest moment. Încearcă din nou."
     );
   }
 
-  // Înghețăm automat eliberarea fondurilor / garanției în `public.payments`
+  // Înghețăm automat eliberarea fondurilor / garanției doar dacă plata este încă activă
   try {
     await supabase
       .from("payments")
       .update({ payment_status: "disputed" })
-      .eq("booking_id", bookingId);
+      .eq("booking_id", bookingId)
+      .in("payment_status", ["authorized", "paid"]);
   } catch {
     // Nu blocăm crearea disputei dacă tabelul `public.payments` nu există încă
   }
@@ -926,6 +1023,21 @@ export async function getDisputeForBookingAction(
   } = await supabase.auth.getUser();
 
   if (!user) {
+    return { dispute: null };
+  }
+
+  // Defense-in-depth: verificăm participarea la rezervare sau rolul activ de admin
+  const { data: bookingAccess } = await supabase
+    .from("bookings")
+    .select("renter_id, owner_id")
+    .eq("id", bookingId)
+    .maybeSingle();
+
+  const isParticipant =
+    bookingAccess &&
+    (bookingAccess.renter_id === user.id || bookingAccess.owner_id === user.id);
+
+  if (!isParticipant && !(await isActiveAdminUser(user.id))) {
     return { dispute: null };
   }
 

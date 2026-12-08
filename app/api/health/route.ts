@@ -20,24 +20,31 @@ import { getEmailMode } from "@/lib/email/resend";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  return NextResponse.json(
-    {
-      status: "ok",
-      app: "renta",
-      version: "1.0.0",
-      timestamp: new Date().toISOString(),
-      checks: {
-        supabase: isSupabaseConfigured(),
-        paymentsMode: getStripeMode(),
-        emailMode: getEmailMode(),
-        sentryConfigured: Boolean(process.env.NEXT_PUBLIC_SENTRY_DSN?.trim()),
-      },
+  const isProd = process.env.NODE_ENV === "production";
+
+  // În producție expunem exclusiv semnalul minimal de disponibilitate (fără a
+  // dezvălui modurile interne sandbox/stripe/resend sau versiunea pentru recon).
+  const body = isProd
+    ? {
+        status: "ok",
+        timestamp: new Date().toISOString(),
+      }
+    : {
+        status: "ok",
+        app: "renta",
+        timestamp: new Date().toISOString(),
+        checks: {
+          supabase: isSupabaseConfigured(),
+          paymentsMode: getStripeMode(),
+          emailMode: getEmailMode(),
+          sentryConfigured: Boolean(process.env.NEXT_PUBLIC_SENTRY_DSN?.trim()),
+        },
+      };
+
+  return NextResponse.json(body, {
+    status: 200,
+    headers: {
+      "Cache-Control": "no-store",
     },
-    {
-      status: 200,
-      headers: {
-        "Cache-Control": "no-store",
-      },
-    }
-  );
+  });
 }

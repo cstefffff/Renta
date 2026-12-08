@@ -8,6 +8,7 @@ import {
   ShieldAlert,
   Wrench,
 } from "lucide-react";
+import { sanitizeSafeHref } from "@/lib/security/url";
 import type {
   AnnouncementVariant,
   PlatformSettings,
@@ -47,21 +48,11 @@ function formatBanExpiryRo(bannedUntil: string | null | undefined): string | nul
 }
 
 /**
- * Validează minimal că URL-ul de anunț este sigur (rută internă `/` sau HTTP(S)),
- * prevenind protocoale periculoase precum `javascript:`.
+ * Validează strict că URL-ul de anunț este sigur (rută internă `/` fără `//` sau
+ * URL absolut `https://`), prevenind `javascript:` și bypass-urile protocol-relative.
  */
 function getSafeAnnouncementUrl(rawUrl: string | null | undefined): string | null {
-  if (!rawUrl) return null;
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
-  if (
-    trimmed.startsWith("/") ||
-    trimmed.startsWith("https://") ||
-    trimmed.startsWith("http://")
-  ) {
-    return trimmed;
-  }
-  return null;
+  return sanitizeSafeHref(rawUrl, { allowExternal: true, allowHttp: false });
 }
 
 function getAnnouncementStyles(variant: AnnouncementVariant): {

@@ -3,11 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getSupabaseEnv } from "@/lib/supabase/config";
-import {
-  getEmailMode,
-  isResendConfigured,
-  sendTransactionalEmail,
-} from "@/lib/email/resend";
+import { getEmailMode } from "@/lib/email/resend";
 import type {
   ActionResponse,
   NotificationRecord,
@@ -118,68 +114,10 @@ function normalizeNotificationRow(row: any): NotificationRecord {
 }
 
 /**
- * 1. DISPATCH NOTIFICARE IN-APP + EMAIL TRANZACȚIONAL (`dispatchNotification`)
- *
- * Apelează non-blocant Resend (dacă `recipientEmail` este oferit și cheia API
- * este configurată), apoi apelează RPC-ul `public.create_system_notification`
- * în `try/catch` silențios. Nu aruncă niciodată excepții către apelant.
- */
-export async function dispatchNotification(params: {
-  userId: string;
-  type: NotificationType;
-  title: string;
-  body: string;
-  actionUrl?: string | null;
-  bookingId?: string | null;
-  recipientEmail?: string | null;
-}): Promise<void> {
-  try {
-    if (!params.userId || !UUID_REGEX.test(params.userId)) {
-      return;
-    }
-
-    const { isConfigured } = getSupabaseEnv();
-    if (!isConfigured) {
-      return;
-    }
-
-    const supabase = await createClient();
-    if (!supabase) {
-      return;
-    }
-
-    let emailSent = false;
-    const recipientEmail = params.recipientEmail?.trim();
-
-    if (recipientEmail && isResendConfigured()) {
-      const emailResult = await sendTransactionalEmail({
-        to: recipientEmail,
-        subject: `RentA Store — ${params.title}`,
-        heading: params.title,
-        body: params.body,
-        ctaLabel: params.actionUrl ? "Vezi detalii în RentA" : undefined,
-        ctaUrl: params.actionUrl ?? undefined,
-      });
-      emailSent = emailResult.sent;
-    }
-
-    await supabase.rpc("create_system_notification", {
-      p_user_id: params.userId,
-      p_type: params.type,
-      p_title: params.title,
-      p_body: params.body,
-      p_action_url: params.actionUrl ?? null,
-      p_booking_id: params.bookingId ?? null,
-      p_email_sent: emailSent,
-    });
-  } catch {
-    // Eșec silențios intenționat: notificările nu au voie să blocheze
-    // fluxurile de business (ex. dacă migrația 006 nu a fost rulată încă).
-  }
-}
-
-/**
- * 2. LISTARE NOTIFICĂRI PROPRII + CONTOR NECITITE (`getMyNotificationsAction`)
+ * 1. LISTARE NOTIFICĂRI PROPRII + CONTOR NECITITE (`getMyNotificationsAction`)
+ * (Notă de securitate: `dispatchNotification` este izolat exclusiv în
+ * `lib/notifications/dispatch.ts`, fără `"use server"`, pentru a nu fi expus
+ * ca endpoint HTTP public.)
  */
 export async function getMyNotificationsAction(limit = 30): Promise<{
   notifications: NotificationRecord[];
@@ -292,7 +230,7 @@ export async function markNotificationReadAction(
       return errorResponse(MIGRATION_006_MISSING_MESSAGE);
     }
     return errorResponse(
-      `Nu am putut marca notificarea ca citită: ${error.message}`
+      "Nu am putut marca notificarea ca citită. Încearcă din nou."
     );
   }
 
@@ -338,7 +276,7 @@ export async function markAllNotificationsReadAction(): Promise<
       return errorResponse(MIGRATION_006_MISSING_MESSAGE);
     }
     return errorResponse(
-      `Nu am putut marca notificările ca citite: ${error.message}`
+      "Nu am putut marca notificările ca citite. Încearcă din nou."
     );
   }
 

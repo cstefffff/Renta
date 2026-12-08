@@ -23,13 +23,28 @@ import type { ListingWithDetails } from "@/lib/types/database";
  *   1. Rădăcină semantică `<article>` cu ordinea naturală: Media -> Titlu -> Rating & Meta -> Preț -> Footer CTA.
  *   2. Container imagine cu `aspect-[4/3]` și `object-cover` pentru a preveni Cumulative Layout Shift (CLS).
  */
+const ALLOWED_SUPABASE_HOST = (() => {
+  const raw = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!raw) return null;
+  try {
+    return new URL(raw).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+})();
+
 function isOptimizableHost(url: string): boolean {
   try {
     const parsed = new URL(url);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    const isAllowedSupabase = ALLOWED_SUPABASE_HOST
+      ? host === ALLOWED_SUPABASE_HOST
+      : host.endsWith(".supabase.co");
     return (
-      parsed.hostname.endsWith(".supabase.co") ||
-      parsed.hostname === "images.unsplash.com" ||
-      parsed.hostname === "plus.unsplash.com"
+      isAllowedSupabase ||
+      host === "images.unsplash.com" ||
+      host === "plus.unsplash.com"
     );
   } catch {
     return false;

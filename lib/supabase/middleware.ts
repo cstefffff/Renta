@@ -1,17 +1,45 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { getSupabaseEnv } from "./config";
+import { sanitizeInternalRedirect } from "@/lib/security/url";
 
 /**
  * Rutele protejate ale aplicației RentA care necesită un utilizator autentificat
  * atunci când conexiunea Supabase este activă.
+ *
+ * NOTĂ: Ruta publică de vitrină `/profil/[uuid]` rămâne accesibilă anonimilor,
+ * în timp ce `/profil` (exact), `/profil/plati`, `/profil/facturi/*` și
+ * `/profil/confidentialitate` sunt strict protejate.
  */
-const PROTECTED_ROUTES = [
-  "/profil",
+const PROTECTED_PREFIX_ROUTES = [
+  "/admin",
+  "/notificari",
   "/listarile-mele",
   "/rezervarile-mele",
   "/dashboard",
 ];
+
+function isProtectedAppPath(pathname: string): boolean {
+  if (
+    PROTECTED_PREFIX_ROUTES.some(
+      (route) => pathname === route || pathname.startsWith(`${route}/`)
+    )
+  ) {
+    return true;
+  }
+  if (
+    pathname === "/profil" ||
+    pathname === "/profil/plati" ||
+    pathname.startsWith("/profil/plati/") ||
+    pathname === "/profil/facturi" ||
+    pathname.startsWith("/profil/facturi/") ||
+    pathname === "/profil/confidentialitate" ||
+    pathname.startsWith("/profil/confidentialitate/")
+  ) {
+    return true;
+  }
+  return false;
+}
 
 /**
  * ============================================================================
@@ -68,15 +96,16 @@ export async function updateSession(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const pathname = request.nextUrl.pathname;
-  const isProtectedRoute = PROTECTED_ROUTES.some(
-    (route) => pathname === route || pathname.startsWith(`${route}/`)
-  );
+  const isProtectedRoute = isProtectedAppPath(pathname);
 
   // Dacă utilizatorul nu este autentificat și încearcă să acceseze o rută protejată:
   if (!user && isProtectedRoute) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
-    loginUrl.searchParams.set("redirectTo", pathname);
+    loginUrl.searchParams.set(
+      "redirectTo",
+      sanitizeInternalRedirect(pathname, "/profil")
+    );
     return NextResponse.redirect(loginUrl);
   }
 

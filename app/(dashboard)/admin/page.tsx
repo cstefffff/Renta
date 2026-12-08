@@ -22,9 +22,13 @@ export default async function AdminPage() {
   ]);
 
   if (!data.authorized) {
-    const promoteSql = data.currentUserId
-      ? `UPDATE public.profile_private SET role = 'admin' WHERE id = '${data.currentUserId}';`
-      : null;
+    // Expunem comanda SQL de promovare EXCLUSIV în mediul local de dezvoltare,
+    // niciodată în producție (evită dezvăluirea schemei interne de autorizare).
+    const isDev = process.env.NODE_ENV === "development";
+    const promoteSql =
+      isDev && data.currentUserId
+        ? `UPDATE public.profile_private SET role = 'admin' WHERE id = '${data.currentUserId}';`
+        : null;
 
     return (
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
@@ -33,27 +37,24 @@ export default async function AdminPage() {
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-mono text-xs font-semibold">
               403 &bull; ACCES RESTRICȚIONAT
             </span>
-            <span className="font-mono text-xs text-ink-muted">
-              NECESITĂ ROL: admin
-            </span>
           </div>
 
           <div className="space-y-2">
             <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-ink">
-              Acces Restricționat (403 — Necesită rol{" "}
-              <code className="font-mono text-ochre">admin</code>)
+              Acces restricționat
             </h1>
             <p className="text-sm text-ink-muted leading-relaxed">
               Această zonă este rezervată exclusiv administratorilor platformei
-              RentA pentru moderarea anunțurilor, aprobarea firmelor B2C (KYB)
-              și soluționarea disputelor.
+              RentA pentru moderarea anunțurilor, aprobarea firmelor B2C și
+              soluționarea disputelor.
             </p>
           </div>
 
           {promoteSql ? (
             <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
               <p className="text-xs font-semibold text-ink">
-                Ești fondatorul aplicației? Rulează comanda SQL de mai jos în{" "}
+                Ești fondatorul aplicației (mod local dev)? Rulează comanda SQL
+                de mai jos în{" "}
                 <span className="text-ochre">Supabase SQL Editor</span> pentru a
                 promova contul curent la rolul de administrator:
               </p>
@@ -64,15 +65,20 @@ export default async function AdminPage() {
                 După rularea comenzii SQL, reîncarcă această pagină (F5).
               </p>
             </div>
-          ) : (
+          ) : !data.currentUserId ? (
             <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/70 text-xs text-amber-900">
               Nu ești autentificat în acest moment. Autentifică-te mai întâi cu
               contul tău de administrator.
             </div>
+          ) : (
+            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-ink-muted">
+              Contul tău curent nu are drepturi de administrator. Dacă ai nevoie
+              de acces, contactează administratorul platformei.
+            </div>
           )}
 
           <div className="pt-2 flex flex-wrap items-center gap-3">
-            {!promoteSql && (
+            {!data.currentUserId && (
               <Link
                 href="/login"
                 className="px-5 py-2.5 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-xs transition-colors"

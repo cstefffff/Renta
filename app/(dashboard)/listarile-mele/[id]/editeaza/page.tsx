@@ -10,7 +10,10 @@ import {
 } from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
-import { getPlatformSettings } from "@/lib/platform/settings";
+import {
+  getPlatformSettings,
+  isActiveAdminUser,
+} from "@/lib/platform/settings";
 import { getActiveTaxonomy } from "@/lib/taxonomy/server";
 import { getListingByIdAction } from "@/app/actions/listings";
 import { ListingForm } from "@/components/listings/ListingForm";
@@ -109,21 +112,13 @@ export default async function EditListingPage({
     );
   }
 
-  const [listing, taxonomy, platformSettings, privateProfileRes] =
-    await Promise.all([
-      getListingByIdAction(decodeURIComponent(id)),
-      getActiveTaxonomy(),
-      getPlatformSettings(),
-      supabase
-        ? supabase
-            .from("profile_private")
-            .select("role")
-            .eq("id", user.id)
-            .maybeSingle()
-        : Promise.resolve({ data: null }),
-    ]);
+  const [listing, taxonomy, platformSettings, isAdmin] = await Promise.all([
+    getListingByIdAction(decodeURIComponent(id)),
+    getActiveTaxonomy(),
+    getPlatformSettings(),
+    isActiveAdminUser(user.id),
+  ]);
 
-  const isAdmin = privateProfileRes?.data?.role === "admin";
   const isOwner = Boolean(listing && listing.owner_id === user.id);
 
   if (!listing || (!isOwner && !isAdmin)) {

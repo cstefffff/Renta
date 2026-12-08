@@ -29,6 +29,7 @@ import {
   formatDateRangeRo,
   formatDaysRo,
 } from "@/lib/utils/booking-dates";
+import { isSafeExternalRedirectUrl } from "@/lib/security/url";
 import type {
   BookingStatus,
   BookingWithDetails,
@@ -203,7 +204,11 @@ export function BookingCard({
       }
 
       if (res.data?.checkoutUrl) {
-        window.location.href = res.data.checkoutUrl;
+        if (isSafeExternalRedirectUrl(res.data.checkoutUrl, ["stripe.com"])) {
+          window.location.href = res.data.checkoutUrl;
+          return;
+        }
+        setPaymentError("Link-ul de plată returnat de procesator este invalid.");
         return;
       }
 
@@ -399,7 +404,7 @@ export function BookingCard({
                   &middot;
                 </span>
                 <a
-                  href={`tel:${partnerPhone}`}
+                  href={`tel:${partnerPhone.replace(/[^\d+]/g, "")}`}
                   className="inline-flex items-center gap-1 text-ochre font-semibold hover:underline shrink-0"
                 >
                   <Phone

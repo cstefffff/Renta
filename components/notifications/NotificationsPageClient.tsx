@@ -21,6 +21,7 @@ import {
   formatNotificationBody,
   formatNotificationTitle,
 } from "@/lib/utils/notification-format";
+import { sanitizeSafeInternalPath } from "@/lib/security/url";
 
 /**
  * Interfața interactivă pentru pagina `/notificari` (`NotificationsPageClient.tsx`).
@@ -236,8 +237,9 @@ export function NotificationsPageClient({
     if (!isNotificationRead(notification)) {
       await handleMarkSingleRead(notification);
     }
-    if (notification.action_url) {
-      router.push(notification.action_url);
+    const safeUrl = sanitizeSafeInternalPath(notification.action_url);
+    if (safeUrl) {
+      router.push(safeUrl);
     }
   }
 

@@ -14,6 +14,7 @@ import {
   formatNotificationBody,
   formatNotificationTitle,
 } from "@/lib/utils/notification-format";
+import { sanitizeSafeInternalPath } from "@/lib/security/url";
 
 /**
  * Clopoțel Notificări In-App pentru Header (`components/layout/NotificationBell.tsx`).
@@ -165,7 +166,8 @@ export function NotificationBell() {
     }
 
     setOpen(false);
-    const targetUrl = notification.action_url || "/notificari";
+    const targetUrl =
+      sanitizeSafeInternalPath(notification.action_url) || "/notificari";
     router.push(targetUrl);
   }
 

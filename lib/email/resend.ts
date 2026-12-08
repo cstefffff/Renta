@@ -60,20 +60,48 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
+import { sanitizeSafeInternalPath } from "@/lib/security/url";
+
+const STRICT_EMAIL_REGEX =
+  /^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]{2,}$/;
+
 /**
- * Rezolvă un URL relativ (ex: `/rezervarile-mele`) într-un URL absolut
- * folosind `NEXT_PUBLIC_SITE_URL`.
+ * Elimină caracterele CR/LF/control din antetele de email (anti CRLF Header Injection).
+ */
+function stripHeaderControlChars(raw: string): string {
+  return raw.replace(/[\r\n\u0000-\u001F\u007F]+/g, " ").trim();
+}
+
+/**
+ * Rezolvă un URL relativ sigur (ex: `/rezervarile-mele`) într-un URL absolut
+ * folosind `NEXT_PUBLIC_SITE_URL`, respingând destinații externe de phishing
+ * sau URL-uri protocol-relative (`//evil.com`).
  */
 function resolveAbsoluteUrl(url: string): string {
-  const trimmed = url.trim();
-  if (/^https?:\/\//i.test(trimmed)) {
-    return trimmed;
-  }
   const baseUrl = (
     process.env.NEXT_PUBLIC_SITE_URL?.trim() || "http://localhost:3000"
   ).replace(/\/+$/, "");
-  const path = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-  return `${baseUrl}${path}`;
+
+  const safeInternal = sanitizeSafeInternalPath(url);
+  if (safeInternal) {
+    return `${baseUrl}${safeInternal}`;
+  }
+
+  // Permitem URL-uri absolute DOAR dacă au exact aceeași origine cu `baseUrl`
+  try {
+    const parsedTarget = new URL(url.trim());
+    const parsedBase = new URL(baseUrl);
+    if (
+      (parsedTarget.protocol === "https:" || parsedTarget.protocol === "http:") &&
+      parsedTarget.origin === parsedBase.origin
+    ) {
+      return parsedTarget.toString();
+    }
+  } catch {
+    // fallback mai jos
+  }
+
+  return baseUrl;
 }
 
 /**
@@ -166,9 +194,15 @@ export async function sendTransactionalEmail(
 ): Promise<TransactionalEmailResult> {
   const mode = getEmailMode();
   const apiKey = process.env.RESEND_API_KEY?.trim();
-  const recipient = (params.to ?? "").trim();
+  const recipient = stripHeaderControlChars(params.to ?? "");
+  const cleanSubject = stripHeaderControlChars(params.subject ?? "").slice(0, 200);
 
-  if (!apiKey || !recipient || !recipient.includes("@")) {
+  if (
+    !apiKey ||
+    !recipient ||
+    !STRICT_EMAIL_REGEX.test(recipient) ||
+    !cleanSubject
+  ) {
     return { sent: false, mode };
   }
 
@@ -193,7 +227,7 @@ export async function sendTransactionalEmail(
       body: JSON.stringify({
         from,
         to: [recipient],
-        subject: params.subject,
+        subject: cleanSubject,
         html,
       }),
       signal: AbortSignal.timeout(5000),

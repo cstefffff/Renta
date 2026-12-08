@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { sanitizeInternalRedirect } from "@/lib/security/url";
 
 /**
  * ============================================================================
@@ -14,25 +15,28 @@ import { createClient } from "@/lib/supabase/server";
  *   de Supabase, browserul accesează `/auth/callback?code=...`.
  * - Acest handler schimbă (`exchangeCodeForSession`) codul temporar PKCE într-o
  *   sesiune autentificată salvată în cookie-uri HTTP-only și redirecționează
- *   utilizatorul către pagina `/profil`.
+ *   utilizatorul către o cale internă strict validată (anti Open-Redirect).
  */
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
-  const next = searchParams.get("next") ?? "/profil";
+  const safeNext = sanitizeInternalRedirect(searchParams.get("next"), "/profil");
 
   if (code) {
     const supabase = await createClient();
     if (supabase) {
       const { error } = await supabase.auth.exchangeCodeForSession(code);
       if (!error) {
-        return NextResponse.redirect(`${origin}${next}`);
+        return NextResponse.redirect(new URL(safeNext, origin));
       }
     }
   }
 
   // În caz de cod invalid sau expirat, redirecționăm către pagina de login
   return NextResponse.redirect(
-    `${origin}/login?error=Linkul+de+confirmare+este+invalid+sau+a+expirat`
+    new URL(
+      "/login?error=Linkul+de+confirmare+este+invalid+sau+a+expirat",
+      origin
+    )
   );
 }

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 
@@ -41,6 +42,11 @@ const EXPECTED_TABLES: { name: string; description: string }[] = [
 ];
 
 export default async function StatusDbPage() {
+  // Blocăm complet ruta de diagnostic intern în producție (previne info disclosure)
+  if (process.env.NODE_ENV === "production") {
+    notFound();
+  }
+
   const configured = isSupabaseConfigured();
   const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
   const rawAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";

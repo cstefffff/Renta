@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getSupabaseEnv } from "@/lib/supabase/config";
 import { checkRateLimit } from "@/lib/security/rate-limit";
 import { assertAccountActiveForWrite } from "@/lib/platform/settings";
-import { dispatchNotification } from "@/app/actions/notifications";
+import { dispatchNotification } from "@/lib/notifications/dispatch";
 import { formatZodIssues } from "@/lib/validations/profile";
 import { createReviewSchema } from "@/lib/validations/bookings";
 import type { ActionResponse, Profile, Review } from "@/lib/types/database";
@@ -158,7 +158,7 @@ export async function createReviewAction(
       );
     }
     return errorResponse(
-      `Eroare la salvarea recenziei: ${insertError.message}`
+      "Nu am putut salva recenzia în acest moment. Încearcă din nou."
     );
   }
 

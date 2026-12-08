@@ -6,22 +6,40 @@
  * Acest script generează și populează în Supabase:
  *   - 50 de utilizatori virtuali (32 Personal / individual + 18 Business / company)
  *     distribuiți în 8 orașe mari din România (București, Cluj, Timișoara, etc.)
- *     cu parola universală de testare: DemoRentA2026!
+ *     cu parola definită în variabila de mediu `SEED_DEMO_PASSWORD`.
  *   - 100 de anunțuri fictive distribuite pe cele 8 categorii oficiale:
  *     (scule-unelte, foto-video, camping-outdoor, evenimente-party, electronice,
  *      vestimentar, sport-timp-liber, altele)
  *     fiecare cu preț / zi, garanție, politică de anulare și 2-3 imagini foto
  *     de înaltă rezoluție (Unsplash) în tabelul `public.listing_images`.
  *
- * Rulare: `node scripts/seed-virtual-data.mjs`
+ * Rulare (exclusiv în medii de testare / dev):
+ *   `NEXT_PUBLIC_SUPABASE_URL=... NEXT_PUBLIC_SUPABASE_ANON_KEY=... SEED_DEMO_PASSWORD=... node scripts/seed-virtual-data.mjs`
  * ============================================================================
  */
 
 import { createClient } from "@supabase/supabase-js";
 
-const SUPABASE_URL = "https://xnhbjhynophktcygfijo.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_Su3R4qM-kczrSFDmL6LqBg_KAJ-Q_xH";
-const DEMO_PASSWORD = "DemoRentA2026!";
+if (
+  process.env.NODE_ENV === "production" &&
+  process.env.ALLOW_SEED_IN_PROD !== "true"
+) {
+  console.error(
+    "[ABORT] Scriptul de seed demo este blocat în producție (NODE_ENV=production)."
+  );
+  process.exit(1);
+}
+
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD;
+
+if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !DEMO_PASSWORD) {
+  console.error(
+    "[ABORT] Setează NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY și SEED_DEMO_PASSWORD înainte de rulare."
+  );
+  process.exit(1);
+}
 
 // Utilitar de întârziere pentru a nu supraîncărca API-ul
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

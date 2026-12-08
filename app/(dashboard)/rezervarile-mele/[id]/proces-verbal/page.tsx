@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
+import { isActiveAdminUser } from "@/lib/platform/settings";
 import {
   getBookingDetailForParticipantAction,
   getHandoverProofsAction,
@@ -207,13 +208,7 @@ export default async function ProcesVerbalPage({
     currentUserId = authData.user?.id ?? null;
 
     if (currentUserId) {
-      const { data: privateProfile } = await supabase
-        .from("profile_private")
-        .select("role")
-        .eq("id", currentUserId)
-        .maybeSingle();
-
-      isAdmin = privateProfile?.role === "admin";
+      isAdmin = await isActiveAdminUser(currentUserId);
     }
   }
 

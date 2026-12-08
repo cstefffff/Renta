@@ -1,11 +1,17 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getSupabaseEnv } from "@/lib/supabase/config";
 import { checkRateLimit } from "@/lib/security/rate-limit";
-import { getPlatformSettings } from "@/lib/platform/settings";
+import { sanitizeInternalRedirect } from "@/lib/security/url";
+import { validateUploadedImageFile } from "@/lib/security/file-validation";
+import {
+  assertAccountActiveForWrite,
+  getPlatformSettings,
+} from "@/lib/platform/settings";
 import {
   formatZodIssues,
   signUpSchema,
@@ -59,9 +65,32 @@ function successResponse<T = unknown>(
   };
 }
 
+function isNetworkErrorMessage(rawMessage: string): boolean {
+  const msg = rawMessage.toLowerCase();
+  return (
+    msg.includes("fetch failed") ||
+    msg.includes("failed to fetch") ||
+    msg.includes("networkerror") ||
+    msg.includes("network request failed") ||
+    msg.includes("enotfound") ||
+    msg.includes("eai_again") ||
+    msg.includes("etimedout") ||
+    msg.includes("econnrefused") ||
+    msg.includes("econnreset") ||
+    msg.includes("socket hang up") ||
+    msg.includes("load failed")
+  );
+}
+
+const OFFLINE_ERROR_MESSAGE =
+  "Nu există conexiune la internet sau serverul nu a putut fi contactat. Verifică conexiunea la rețea și încearcă din nou.";
+
 function translateAuthError(rawMessage: string): string {
   const msg = rawMessage.toLowerCase();
 
+  if (isNetworkErrorMessage(msg)) {
+    return OFFLINE_ERROR_MESSAGE;
+  }
   if (msg.includes("invalid login credentials")) {
     return "Emailul sau parola introduse sunt incorecte.";
   }
@@ -78,7 +107,7 @@ function translateAuthError(rawMessage: string): string {
     return "Prea multe încercări într-un timp scurt. Te rugăm să aștepți un minut.";
   }
 
-  return `Eroare la autentificare: ${rawMessage}`;
+  return "Nu am putut finaliza autentificarea. Te rugăm să încerci din nou.";
 }
 
 /**
@@ -157,20 +186,30 @@ export async function signUpAction(
     return errorResponse("Clientul Supabase nu a putut fi inițializat pe server.");
   }
 
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: {
-      emailRedirectTo: `${siteUrl}/auth/callback`,
-      data: {
-        display_name: displayName,
-        account_type: accountType,
-        city,
-        company_cui: accountType === "company" && companyCui ? companyCui : null,
-        phone: phone || null,
+  let data: Awaited<ReturnType<typeof supabase.auth.signUp>>["data"];
+  let error: Awaited<ReturnType<typeof supabase.auth.signUp>>["error"];
+
+  try {
+    const res = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        emailRedirectTo: `${siteUrl}/auth/callback`,
+        data: {
+          display_name: displayName,
+          account_type: accountType,
+          city,
+          company_cui: accountType === "company" && companyCui ? companyCui : null,
+          phone: phone || null,
+        },
       },
-    },
-  });
+    });
+    data = res.data;
+    error = res.error;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    return errorResponse(translateAuthError(msg || "fetch failed"));
+  }
 
   if (error) {
     return errorResponse(translateAuthError(error.message));
@@ -238,8 +277,10 @@ export async function signInAction(
 
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
-  const redirectTo =
-    String(formData.get("redirectTo") ?? "/profil").trim() || "/profil";
+  const redirectTo = sanitizeInternalRedirect(
+    String(formData.get("redirectTo") ?? "/profil"),
+    "/profil"
+  );
 
   if (!email || !password) {
     return errorResponse(
@@ -259,13 +300,18 @@ export async function signInAction(
     return errorResponse("Clientul Supabase nu a putut fi inițializat.");
   }
 
-  const { error } = await supabase.auth.signInWithPassword({
-    email,
-    password,
-  });
+  try {
+    const { error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
 
-  if (error) {
-    return errorResponse(translateAuthError(error.message));
+    if (error) {
+      return errorResponse(translateAuthError(error.message));
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    return errorResponse(translateAuthError(msg || "fetch failed"));
   }
 
   revalidatePath("/", "layout");
@@ -326,6 +372,14 @@ export async function updateProfileAction(
     );
   }
 
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate actualiza profilul."
+    );
+  }
+
   const rl = checkRateLimit(`profile:update:${user.id}`, 10, 60_000);
   if (!rl.allowed) {
     return errorResponse(
@@ -372,30 +426,35 @@ export async function updateProfileAction(
   const avatarEntry = formData.get("avatar");
 
   if (avatarEntry instanceof File && avatarEntry.size > 0) {
-    if (avatarEntry.size > MAX_AVATAR_SIZE_BYTES) {
-      return errorResponse("Imaginea de avatar nu poate depăși 2 MB.");
+    const validatedAvatar = await validateUploadedImageFile(
+      avatarEntry,
+      MAX_AVATAR_SIZE_BYTES
+    );
+    if (!validatedAvatar.ok) {
+      return errorResponse(validatedAvatar.error);
     }
 
-    const ext =
-      avatarEntry.name.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") ||
-      "jpg";
-    const avatarPath = `${user.id}/avatar-${Date.now()}.${ext}`;
+    const avatarPath = `${user.id}/avatar-${randomUUID()}.${validatedAvatar.ext}`;
 
     const { error: uploadErr } = await supabase.storage
       .from("avatars")
-      .upload(avatarPath, avatarEntry, {
+      .upload(avatarPath, validatedAvatar.buffer, {
         cacheControl: "3600",
         upsert: true,
-        contentType: avatarEntry.type || "image/jpeg",
+        contentType: validatedAvatar.contentType,
       });
 
-    if (!uploadErr) {
-      const { data: pubData } = supabase.storage
-        .from("avatars")
-        .getPublicUrl(avatarPath);
-      if (pubData?.publicUrl) {
-        uploadedAvatarUrl = pubData.publicUrl;
-      }
+    if (uploadErr) {
+      return errorResponse(
+        "Nu am putut încărca fotografia de profil. Te rugăm să încerci din nou."
+      );
+    }
+
+    const { data: pubData } = supabase.storage
+      .from("avatars")
+      .getPublicUrl(avatarPath);
+    if (pubData?.publicUrl) {
+      uploadedAvatarUrl = pubData.publicUrl;
     }
   }
 
@@ -424,9 +483,7 @@ export async function updateProfileAction(
 
   if (updatePublicError || !updatedPublicProfile) {
     return errorResponse(
-      `Eroare la salvarea profilului public: ${
-        updatePublicError?.message ?? "Răspuns gol"
-      }`
+      "Nu am putut salva modificările profilului. Te rugăm să încerci din nou."
     );
   }
 
@@ -449,7 +506,7 @@ export async function updateProfileAction(
 
   if (updatePrivateError) {
     return errorResponse(
-      `Profilul public a fost salvat, dar datele private (telefon/CUI) au întâmpinat o eroare: ${updatePrivateError.message}`
+      "Profilul public a fost salvat, dar nu am putut actualiza datele de contact/fiscale. Încearcă din nou."
     );
   }
 

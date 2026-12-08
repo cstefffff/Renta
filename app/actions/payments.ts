@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getSupabaseEnv } from "@/lib/supabase/config";
+import { checkRateLimit } from "@/lib/security/rate-limit";
 import {
   getStripeClient,
   getStripeMode,
@@ -13,7 +14,7 @@ import {
   computeBookingFinancials,
   getEffectiveCommissionRateForCategory,
 } from "@/lib/platform/settings";
-import { dispatchNotification } from "@/app/actions/notifications";
+import { dispatchNotification } from "@/lib/notifications/dispatch";
 import { issueCommissionInvoiceAction } from "@/app/actions/legal";
 import type {
   ActionResponse,
@@ -242,6 +243,21 @@ export async function startPayoutOnboardingAction(
     );
   }
 
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate configura contul de încasări."
+    );
+  }
+
+  const rl = checkRateLimit(`payout:onboard:${user.id}`, 5, 5 * 60_000);
+  if (!rl.allowed) {
+    return errorResponse(
+      `Prea multe încercări de configurare a contului bancar. Așteaptă ${rl.retryAfterSeconds} secunde.`
+    );
+  }
+
   // Verificăm dacă există deja un cont payout în DB (și dacă tabelul există)
   const { data: existingRow, error: fetchError } = await supabase
     .from("payout_accounts")
@@ -254,7 +270,14 @@ export async function startPayoutOnboardingAction(
       return errorResponse(MIGRATION_MISSING_MESSAGE);
     }
     return errorResponse(
-      `Eroare la verificarea contului de încasări: ${fetchError.message}`
+      "Nu am putut verifica starea contului de încasări. Încearcă din nou."
+    );
+  }
+
+  // Protecție critică: un cont restricționat administrativ NU se poate auto-debloca!
+  if (existingRow?.onboarding_status === "restricted") {
+    return errorResponse(
+      "Contul tău de încasări este restricționat de un administrator. Contactează echipa de suport pentru clarificări."
     );
   }
 
@@ -437,6 +460,21 @@ export async function updatePayoutAccountAction(
     );
   }
 
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate modifica contul bancar."
+    );
+  }
+
+  const rl = checkRateLimit(`payout:update:${user.id}`, 10, 5 * 60_000);
+  if (!rl.allowed) {
+    return errorResponse(
+      `Prea multe modificări ale contului bancar. Așteaptă ${rl.retryAfterSeconds} secunde.`
+    );
+  }
+
   // Verificăm existența contului de încasări pentru utilizatorul curent
   const { data: existingRow, error: fetchError } = await supabase
     .from("payout_accounts")
@@ -456,6 +494,12 @@ export async function updatePayoutAccountAction(
   if (!existingRow) {
     return errorResponse(
       "Nu ai încă un cont bancar configurat pentru încasări."
+    );
+  }
+
+  if (existingRow.onboarding_status === "restricted") {
+    return errorResponse(
+      "Contul tău de încasări este restricționat de un administrator și nu poate fi modificat."
     );
   }
 
@@ -592,6 +636,21 @@ export async function removePayoutAccountAction(): Promise<
   if (authError || !user) {
     return errorResponse(
       "Trebuie să fii autentificat pentru a elimina contul bancar."
+    );
+  }
+
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate elimina contul bancar."
+    );
+  }
+
+  const rl = checkRateLimit(`payout:remove:${user.id}`, 5, 5 * 60_000);
+  if (!rl.allowed) {
+    return errorResponse(
+      `Prea multe încercări. Așteaptă ${rl.retryAfterSeconds} secunde.`
     );
   }
 
@@ -746,6 +805,13 @@ export async function initiateBookingCheckoutAction(
     );
   }
 
+  const rl = checkRateLimit(`payment:checkout:${user.id}`, 10, 5 * 60_000);
+  if (!rl.allowed) {
+    return errorResponse(
+      `Prea multe inițieri de plată într-un timp scurt. Așteaptă ${rl.retryAfterSeconds} secunde.`
+    );
+  }
+
   if (!bookingId || !bookingId.trim()) {
     return errorResponse("ID-ul rezervării lipsește.");
   }
@@ -791,13 +857,16 @@ export async function initiateBookingCheckoutAction(
     );
   }
 
+  // Blocăm inițierea unei noi plăți dacă plata existentă nu este în starea `unpaid`
+  // (nu suprascriem NICIODATĂ o plată deja achitată, autorizată, eliberată, disputată sau rambursată!).
   if (
     existingPayment &&
-    (existingPayment.payment_status === "paid" ||
-      existingPayment.payment_status === "released")
+    existingPayment.payment_status !== "unpaid"
   ) {
     return errorResponse(
-      "Această rezervare a fost deja achitată și este protejată în Escrow."
+      existingPayment.payment_status === "disputed"
+        ? "Această plată face obiectul unei dispute active și nu poate fi reinițiată."
+        : "Această rezervare are deja o plată procesată sau închisă."
     );
   }
 
@@ -1054,6 +1123,21 @@ export async function releaseEscrowAndDepositAction(
     );
   }
 
+  const writeGuard = await assertAccountActiveForWrite(user.id);
+  if (!writeGuard.allowed) {
+    return errorResponse(
+      writeGuard.error ??
+        "Contul tău este suspendat și nu poate elibera fondurile."
+    );
+  }
+
+  const rl = checkRateLimit(`payment:release:${user.id}`, 10, 5 * 60_000);
+  if (!rl.allowed) {
+    return errorResponse(
+      `Prea multe solicitări de eliberare fonduri. Așteaptă ${rl.retryAfterSeconds} secunde.`
+    );
+  }
+
   if (!bookingId || !bookingId.trim()) {
     return errorResponse("ID-ul rezervării lipsește.");
   }
@@ -1120,6 +1204,20 @@ export async function releaseEscrowAndDepositAction(
     );
   }
 
+  // Blocăm eliberarea dacă există o dispută deschisă pe această rezervare
+  const { data: activeDispute } = await supabase
+    .from("disputes")
+    .select("id, status")
+    .eq("booking_id", booking.id)
+    .in("status", ["open", "under_review"])
+    .maybeSingle();
+
+  if (activeDispute) {
+    return errorResponse(
+      "Există o dispută activă pe această rezervare. Fondurile rămân blocate până la soluționarea disputei de către un administrator."
+    );
+  }
+
   const depositAmount = Number(paymentRow.deposit_amount_ron ?? 0);
   const nextDepositStatus: DepositStatus =
     decision === "retain_deposit"
@@ -1130,6 +1228,7 @@ export async function releaseEscrowAndDepositAction(
       ? "released"
       : "none";
 
+  // Optimistic lock atomic: actualizăm DOAR dacă starea curentă este încă `paid`/`authorized`
   const { data: updatedRow, error: updateError } = await supabase
     .from("payments")
     .update({
@@ -1138,14 +1237,13 @@ export async function releaseEscrowAndDepositAction(
       released_at: new Date().toISOString(),
     })
     .eq("id", paymentRow.id)
+    .in("payment_status", ["paid", "authorized"])
     .select("*")
-    .single();
+    .maybeSingle();
 
   if (updateError || !updatedRow) {
     return errorResponse(
-      `Eroare la actualizarea stării Escrow: ${
-        updateError?.message ?? "Răspuns gol"
-      }`
+      "Nu am putut elibera fondurile (plata a fost deja modificată sau blocată într-o dispută)."
     );
   }
 

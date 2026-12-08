@@ -145,10 +145,14 @@ export function calculateVatBreakdown(
 }
 
 /**
- * Escapează caracterele speciale XML pentru a preveni XML Injection / sintaxă invalidă.
+ * Escapează caracterele speciale XML și elimină caracterele de control ilegale
+ * în XML 1.0 (prevenind XML Injection și respingerea documentului de parserul ANAF).
  */
 function escapeXml(value: string | null | undefined): string {
-  const str = value ?? "";
+  const str = (value ?? "").replace(
+    /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g,
+    ""
+  );
   return str
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { exportRowsToCsv } from "@/lib/utils/csv";
 import {
   AlertTriangle,
   Archive,
@@ -50,7 +51,6 @@ import {
 import {
   adminBulkModerateListingsAction,
   adminDeleteCategoryAction,
-  adminDeleteCityAction,
   adminDeleteListingAction,
   adminForceBookingStatusAction,
   adminModerateListingAction,
@@ -68,10 +68,15 @@ import { AdminMarketingTab } from "./AdminMarketingTab";
 import { AdminUserBanPanel } from "./AdminUserBanPanel";
 import { AdminListingEditModal } from "./AdminListingEditModal";
 import {
+  RomaniaCitiesMap,
+  type MapCityTogglePayload,
+} from "./RomaniaCitiesMap";
+import {
   AVAILABLE_CATEGORY_ICON_KEYS,
   type CategoryIconKey,
 } from "@/lib/constants/categories";
 import { getCategoryIconComponent } from "@/lib/constants/category-icons";
+import { normalizeCityKey } from "@/lib/constants/romania-map";
 import type {
   AdminBookingRow,
   AdminBreakdownItem,
@@ -329,43 +334,6 @@ function formatDateTimeRo(iso: string): string {
   }
 }
 
-/**
- * Generează și descarcă un fișier CSV compatibil Excel (UTF-8 cu BOM)
- * direct în browser, fără a solicita serverul.
- */
-function exportRowsToCsv(
-  filename: string,
-  headers: string[],
-  rows: (string | number | boolean | null | undefined)[][]
-) {
-  const escapeCell = (
-    value: string | number | boolean | null | undefined
-  ): string => {
-    const str = value === null || value === undefined ? "" : String(value);
-    if (/[",\n\r;]/.test(str)) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
-
-  const csvContent =
-    "\uFEFF" +
-    [
-      headers.map(escapeCell).join(","),
-      ...rows.map((row) => row.map(escapeCell).join(",")),
-    ].join("\r\n");
-
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.setAttribute("download", filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-}
-
 function todayStamp(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -543,16 +511,6 @@ export function AdminDashboardClient({
     null
   );
 
-  // Stări pentru gestionarea dinamică a Orașelor (v1.5.0)
-  const [editingCityId, setEditingCityId] = useState<string | null>(null);
-  const [cityName, setCityName] = useState("");
-  const [cityCounty, setCityCounty] = useState("");
-  const [citySortOrder, setCitySortOrder] = useState("90");
-  const [cityIsActive, setCityIsActive] = useState(true);
-  const [confirmDeleteCityId, setConfirmDeleteCityId] = useState<string | null>(
-    null
-  );
-
   // Sincronizăm starea locală când Server Component-ul trimite date noi după `router.refresh()`
   useEffect(() => {
     setData(initialData);
@@ -601,6 +559,22 @@ export function AdminDashboardClient({
     }
     return map;
   }, [categories]);
+
+  // Numărul real de anunțuri per oraș (cheie normalizată fără diacritice),
+  // folosit de Harta Interactivă a României din tab-ul Categorii & Orașe.
+  const listingsByCity = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const listing of allListings) {
+      const key = normalizeCityKey(listing.city);
+      if (!key) continue;
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    return counts;
+  }, [allListings]);
+
+  const busyMapCityKey = busyKey?.startsWith("map-city:")
+    ? busyKey.slice("map-city:".length)
+    : null;
 
   // --- Liste filtrate cu `useMemo` ---
   const filteredUsers = useMemo(() => {
@@ -1417,91 +1391,80 @@ export function AdminDashboardClient({
     }
   }
 
-  function resetCityForm() {
-    setEditingCityId(null);
-    setCityName("");
-    setCityCounty("");
-    setCitySortOrder("90");
-    setCityIsActive(true);
-  }
-
-  function startEditCity(city: PlatformCity) {
-    setEditingCityId(city.id);
-    setCityName(city.name);
-    setCityCounty(city.county ?? "");
-    setCitySortOrder(String(city.sort_order ?? 90));
-    setCityIsActive(Boolean(city.is_active));
-    setConfirmDeleteCityId(null);
-  }
-
-  async function handleSaveCity(e: React.FormEvent) {
-    e.preventDefault();
-    const cleanName = cityName.trim();
-    if (cleanName.length < 2) {
-      setFeedback({
-        type: "error",
-        text: "Numele orașului trebuie să aibă cel puțin 2 caractere.",
-      });
-      return;
-    }
-
-    setBusyKey(editingCityId ? `city:save:${editingCityId}` : "city:create");
+  /**
+   * Activează, adaugă sau ascunde un oraș direct din Harta Interactivă a
+   * României (`RomaniaCitiesMap`) — fie prin click pe județ/reședință, fie
+   * din căutarea extinsă (inclusiv adăugarea de localități custom).
+   * Dacă orașul există deja în `platform_cities`, păstrează `id`, `county` și
+   * `sort_order`; dacă nu există, îl creează automat cu `is_active: true`.
+   */
+  async function handleMapToggleCity(cityData: MapCityTogglePayload) {
+    const cityKey = normalizeCityKey(cityData.name);
+    setBusyKey(`map-city:${cityKey}`);
     setFeedback(null);
+
     try {
-      const parsedOrder = Number.parseInt(citySortOrder, 10);
+      const existing = cityData.existingCity;
+      const persistedId =
+        existing && !existing.id.startsWith("fallback-") ? existing.id : null;
+      const resolvedCounty = existing
+        ? existing.county || cityData.county.trim() || null
+        : cityData.county.trim() || null;
+
       const res = await adminSaveCityAction({
-        id: editingCityId,
-        name: cleanName,
-        county: cityCounty.trim() || null,
-        sort_order: Number.isFinite(parsedOrder) ? parsedOrder : 90,
-        is_active: cityIsActive,
+        id: persistedId,
+        name: existing?.name ?? cityData.name,
+        county: resolvedCounty,
+        sort_order: existing ? existing.sort_order : cityData.sortOrder,
+        is_active: cityData.nextActive,
       });
 
       if (res.success || res.ok) {
+        // Actualizăm imediat lista locală de orașe pentru feedback instant pe hartă
+        setData((prev) => {
+          const currentCities = prev.cities ?? [];
+          if (existing) {
+            return {
+              ...prev,
+              cities: currentCities.map((c) =>
+                c.id === existing.id
+                  ? {
+                      ...c,
+                      county: resolvedCounty,
+                      is_active: cityData.nextActive,
+                    }
+                  : c
+              ),
+            };
+          }
+
+          const createdCity: PlatformCity = {
+            id: res.data?.id || `temp-city-${cityKey}`,
+            name: cityData.name,
+            county: resolvedCounty,
+            sort_order: cityData.sortOrder,
+            is_active: cityData.nextActive,
+          };
+
+          return {
+            ...prev,
+            cities: [...currentCities, createdCity].sort(
+              (a, b) =>
+                a.sort_order - b.sort_order ||
+                a.name.localeCompare(b.name, "ro")
+            ),
+          };
+        });
+
         setFeedback({
           type: "success",
-          text:
-            res.message ||
-            (editingCityId
-              ? "Orașul a fost actualizat."
-              : "Orașul a fost adăugat."),
-        });
-        resetCityForm();
-        router.refresh();
-      } else {
-        setFeedback({
-          type: "error",
-          text: res.error || res.message || "Nu am putut salva orașul.",
-        });
-      }
-    } catch {
-      setFeedback({
-        type: "error",
-        text: "A apărut o eroare neașteptată la salvarea orașului.",
-      });
-    } finally {
-      setBusyKey(null);
-    }
-  }
-
-  async function handleToggleCityActive(city: PlatformCity) {
-    setBusyKey(`city:toggle:${city.id}`);
-    setFeedback(null);
-    try {
-      const res = await adminSaveCityAction({
-        id: city.id,
-        name: city.name,
-        county: city.county,
-        sort_order: city.sort_order,
-        is_active: !city.is_active,
-      });
-
-      if (res.success || res.ok) {
-        setFeedback({
-          type: "success",
-          text: !city.is_active
-            ? `Orașul „${city.name}” a fost activat în dropdown-uri.`
-            : `Orașul „${city.name}” a fost ascuns din dropdown-uri.`,
+          text: cityData.nextActive
+            ? existing
+              ? `Localitatea „${existing.name}” a fost activată pe platformă.`
+              : resolvedCounty
+                ? `Localitatea „${cityData.name}” (${resolvedCounty}) a fost adăugată și activată pe platformă.`
+                : `Localitatea „${cityData.name}” a fost adăugată și activată pe platformă.`
+            : `Localitatea „${existing?.name ?? cityData.name}” a fost ascunsă din dropdown-uri.`,
         });
         router.refresh();
       } else {
@@ -1510,44 +1473,13 @@ export function AdminDashboardClient({
           text:
             res.error ||
             res.message ||
-            "Nu am putut actualiza vizibilitatea orașului.",
+            "Nu am putut actualiza vizibilitatea localității pe hartă.",
         });
       }
     } catch {
       setFeedback({
         type: "error",
-        text: "A apărut o eroare neașteptată la schimbarea statusului orașului.",
-      });
-    } finally {
-      setBusyKey(null);
-    }
-  }
-
-  async function handleDeleteCity(cityId: string) {
-    setBusyKey(`city:delete:${cityId}`);
-    setFeedback(null);
-    try {
-      const res = await adminDeleteCityAction(cityId);
-      if (res.success || res.ok) {
-        setFeedback({
-          type: "success",
-          text: res.message || "Orașul a fost procesat.",
-        });
-        setConfirmDeleteCityId(null);
-        if (editingCityId === cityId) {
-          resetCityForm();
-        }
-        router.refresh();
-      } else {
-        setFeedback({
-          type: "error",
-          text: res.error || res.message || "Nu am putut șterge orașul.",
-        });
-      }
-    } catch {
-      setFeedback({
-        type: "error",
-        text: "A apărut o eroare neașteptată la ștergerea orașului.",
+        text: "A apărut o eroare neașteptată la actualizarea localității de pe hartă.",
       });
     } finally {
       setBusyKey(null);
@@ -3135,6 +3067,7 @@ export function AdminDashboardClient({
                                     <Link
                                       href={`/obiect/${item.id}`}
                                       target="_blank"
+                                      rel="noopener noreferrer"
                                       className="inline-flex items-center gap-1 font-semibold text-ochre hover:underline max-w-[220px]"
                                     >
                                       <span className="truncate">
@@ -3712,6 +3645,7 @@ export function AdminDashboardClient({
                                 <Link
                                   href={`/obiect/${b.listing_id}`}
                                   target="_blank"
+                                  rel="noopener noreferrer"
                                   className="inline-flex items-center gap-1 font-semibold text-ochre hover:underline max-w-[200px]"
                                 >
                                   <span className="truncate">
@@ -3972,6 +3906,7 @@ export function AdminDashboardClient({
                                 <Link
                                   href={`/profil/facturi/${inv.id}`}
                                   target="_blank"
+                                  rel="noopener noreferrer"
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-ochre-light hover:text-ochre hover:border-ochre/30 text-ink text-[11px] font-semibold transition-colors"
                                 >
                                   <span>Deschide</span>
@@ -4070,6 +4005,7 @@ export function AdminDashboardClient({
                               <Link
                                 href={`/rezervarile-mele/${dispute.booking_id}/proces-verbal`}
                                 target="_blank"
+                                rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg border border-slate-200 bg-white hover:bg-ochre-light hover:text-ochre hover:border-ochre/30 text-ink font-semibold transition-colors"
                               >
                                 <FileText
@@ -4318,6 +4254,7 @@ export function AdminDashboardClient({
                               <Link
                                 href={`/obiect/${report.listing_id}`}
                                 target="_blank"
+                                rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 font-display font-bold text-sm text-ochre hover:underline"
                               >
                                 <span>
@@ -4471,47 +4408,55 @@ export function AdminDashboardClient({
                 </div>
               )}
 
-              {/* Grid responsiv pe 2 secțiuni: Stânga Categorii (7 col) | Dreapta Orașe (5 col) */}
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-                {/* ============================================================
-                    SECȚIUNEA A: CATEGORII PLATFORMĂ
-                    ============================================================ */}
-                <section className="xl:col-span-7 space-y-4 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h2 className="font-display text-lg font-bold text-ink flex items-center gap-2">
-                        <Tags
-                          className="w-4 h-4 text-ochre shrink-0"
-                          strokeWidth={1.8}
-                          aria-hidden="true"
-                        />
-                        <span>Categorii Platformă ({categories.length})</span>
-                      </h2>
-                      <p className="text-xs text-ink-muted mt-0.5">
-                        Categoriile active apar imediat în Homepage, Catalog și
-                        formularul de listare.
-                      </p>
-                    </div>
-                    {editingCategoryId && (
-                      <button
-                        type="button"
-                        onClick={resetCategoryForm}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors cursor-pointer"
-                      >
-                        <X
-                          className="w-3.5 h-3.5 shrink-0"
-                          strokeWidth={1.8}
-                          aria-hidden="true"
-                        />
-                        <span>Anulează editarea</span>
-                      </button>
-                    )}
-                  </div>
+              {/* Hartă Interactivă a României (management unitar pentru toate orașele) */}
+              <RomaniaCitiesMap
+                cities={cities}
+                listingsByCity={listingsByCity}
+                migration010Missing={taxonomyMigrationMissing}
+                onToggleCity={handleMapToggleCity}
+                busyCityKey={busyMapCityKey}
+              />
 
+              {/* ============================================================
+                  CATEGORII PLATFORMĂ (full-width: Formular 5 col | Listă 7 col)
+                  ============================================================ */}
+              <section className="space-y-4 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-ink flex items-center gap-2">
+                      <Tags
+                        className="w-4 h-4 text-ochre shrink-0"
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                      />
+                      <span>Categorii Platformă ({categories.length})</span>
+                    </h2>
+                    <p className="text-xs text-ink-muted mt-0.5">
+                      Categoriile active apar imediat în Homepage, Catalog și
+                      formularul de listare.
+                    </p>
+                  </div>
+                  {editingCategoryId && (
+                    <button
+                      type="button"
+                      onClick={resetCategoryForm}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors cursor-pointer"
+                    >
+                      <X
+                        className="w-3.5 h-3.5 shrink-0"
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                      />
+                      <span>Anulează editarea</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                   {/* Formular Adăugare / Editare Categorie */}
                   <form
                     onSubmit={handleSaveCategory}
-                    className="bg-slate-50/70 border border-slate-200/90 rounded-2xl p-4 sm:p-5 space-y-4"
+                    className="lg:col-span-5 bg-slate-50/70 border border-slate-200/90 rounded-2xl p-4 sm:p-5 space-y-4 min-w-0"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-ink font-display">
@@ -4577,8 +4522,8 @@ export function AdminDashboardClient({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                      <div className="sm:col-span-6 space-y-1">
+                    <div className="space-y-3">
+                      <div className="space-y-1">
                         <label
                           htmlFor="admin-cat-desc"
                           className="block text-xs font-semibold text-ink"
@@ -4596,41 +4541,45 @@ export function AdminDashboardClient({
                         />
                       </div>
 
-                      <div className="sm:col-span-3 space-y-1">
-                        <label
-                          htmlFor="admin-cat-order"
-                          className="block text-xs font-semibold text-ink"
-                        >
-                          Ordine afișare
-                        </label>
-                        <input
-                          id="admin-cat-order"
-                          type="number"
-                          value={catSortOrder}
-                          onChange={(e) => setCatSortOrder(e.target.value)}
-                          placeholder="90"
-                          className="catalog-input text-base sm:text-xs py-2 font-mono bg-white"
-                        />
-                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="admin-cat-order"
+                            className="block text-xs font-semibold text-ink"
+                          >
+                            Ordine afișare
+                          </label>
+                          <input
+                            id="admin-cat-order"
+                            type="number"
+                            value={catSortOrder}
+                            onChange={(e) => setCatSortOrder(e.target.value)}
+                            placeholder="90"
+                            className="catalog-input text-base sm:text-xs py-2 font-mono bg-white"
+                          />
+                        </div>
 
-                      <div className="sm:col-span-3 space-y-1">
-                        <label
-                          htmlFor="admin-cat-commission"
-                          className="block text-xs font-semibold text-ink"
-                        >
-                          Comision (%)
-                        </label>
-                        <input
-                          id="admin-cat-commission"
-                          type="number"
-                          min={0}
-                          max={50}
-                          step={0.5}
-                          value={catCommissionRate}
-                          onChange={(e) => setCatCommissionRate(e.target.value)}
-                          placeholder={`Implicit (${defaultCommissionPct}%)`}
-                          className="catalog-input text-base sm:text-xs py-2 font-mono bg-white"
-                        />
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="admin-cat-commission"
+                            className="block text-xs font-semibold text-ink"
+                          >
+                            Comision (%)
+                          </label>
+                          <input
+                            id="admin-cat-commission"
+                            type="number"
+                            min={0}
+                            max={50}
+                            step={0.5}
+                            value={catCommissionRate}
+                            onChange={(e) =>
+                              setCatCommissionRate(e.target.value)
+                            }
+                            placeholder={`Implicit (${defaultCommissionPct}%)`}
+                            className="catalog-input text-base sm:text-xs py-2 font-mono bg-white"
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -4726,7 +4675,7 @@ export function AdminDashboardClient({
                   </form>
 
                   {/* Lista categoriilor existente */}
-                  <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden divide-y divide-slate-100">
+                  <div className="lg:col-span-7 rounded-2xl border border-slate-200/90 bg-white overflow-hidden divide-y divide-slate-100 min-w-0">
                     {categories.length === 0 ? (
                       <div className="p-6 text-center text-xs text-ink-muted">
                         Nu există categorii definite încă.
@@ -4745,7 +4694,9 @@ export function AdminDashboardClient({
                           <div
                             key={cat.id}
                             className={`p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
-                              isEditing ? "bg-emerald-50/40" : "hover:bg-slate-50/60"
+                              isEditing
+                                ? "bg-emerald-50/40"
+                                : "hover:bg-slate-50/60"
                             }`}
                           >
                             <div className="flex items-start gap-3 min-w-0">
@@ -4882,296 +4833,8 @@ export function AdminDashboardClient({
                       })
                     )}
                   </div>
-                </section>
-
-                {/* ============================================================
-                    SECȚIUNEA B: ORAȘE DISPONIBILE
-                    ============================================================ */}
-                <section className="xl:col-span-5 space-y-4 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h2 className="font-display text-lg font-bold text-ink flex items-center gap-2">
-                        <MapPin
-                          className="w-4 h-4 text-ochre shrink-0"
-                          strokeWidth={1.8}
-                          aria-hidden="true"
-                        />
-                        <span>Orașe Disponibile ({cities.length})</span>
-                      </h2>
-                      <p className="text-xs text-ink-muted mt-0.5">
-                        Orașele active sunt disponibile în căutare, catalog,
-                        profil și listarea obiectelor.
-                      </p>
-                    </div>
-                    {editingCityId && (
-                      <button
-                        type="button"
-                        onClick={resetCityForm}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors cursor-pointer"
-                      >
-                        <X
-                          className="w-3.5 h-3.5 shrink-0"
-                          strokeWidth={1.8}
-                          aria-hidden="true"
-                        />
-                        <span>Anulează</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Formular Adăugare / Editare Oraș */}
-                  <form
-                    onSubmit={handleSaveCity}
-                    className="bg-slate-50/70 border border-slate-200/90 rounded-2xl p-4 sm:p-5 space-y-4"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-ink font-display">
-                        {editingCityId
-                          ? "Editează orașul selectat"
-                          : "Adaugă un oraș nou"}
-                      </span>
-                      {editingCityId && (
-                        <span className="font-mono text-[11px] text-ochre bg-ochre-light px-2 py-0.5 rounded-md font-semibold">
-                          Mod editare
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="admin-city-name"
-                          className="block text-xs font-semibold text-ink"
-                        >
-                          Nume oraș *
-                        </label>
-                        <input
-                          id="admin-city-name"
-                          type="text"
-                          required
-                          minLength={2}
-                          maxLength={60}
-                          value={cityName}
-                          onChange={(e) => setCityName(e.target.value)}
-                          placeholder="Ex: Alba Iulia"
-                          className="catalog-input text-base sm:text-xs py-2 bg-white"
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="admin-city-county"
-                          className="block text-xs font-semibold text-ink"
-                        >
-                          Județ (opțional)
-                        </label>
-                        <input
-                          id="admin-city-county"
-                          type="text"
-                          maxLength={60}
-                          value={cityCounty}
-                          onChange={(e) => setCityCounty(e.target.value)}
-                          placeholder="Ex: Alba"
-                          className="catalog-input text-base sm:text-xs py-2 bg-white"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="admin-city-order"
-                          className="block text-xs font-semibold text-ink"
-                        >
-                          Ordine afișare
-                        </label>
-                        <input
-                          id="admin-city-order"
-                          type="number"
-                          value={citySortOrder}
-                          onChange={(e) => setCitySortOrder(e.target.value)}
-                          placeholder="90"
-                          className="catalog-input text-base sm:text-xs py-2 font-mono bg-white"
-                        />
-                      </div>
-
-                      <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer select-none pb-2">
-                        <input
-                          type="checkbox"
-                          checked={cityIsActive}
-                          onChange={(e) => setCityIsActive(e.target.checked)}
-                          className="w-4 h-4 rounded border-slate-300 accent-ochre cursor-pointer"
-                        />
-                        <span>Activ în dropdown-uri</span>
-                      </label>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2 pt-1">
-                      {editingCityId && (
-                        <button
-                          type="button"
-                          onClick={resetCityForm}
-                          className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink transition-colors cursor-pointer"
-                        >
-                          Anulează editarea
-                        </button>
-                      )}
-                      <button
-                        type="submit"
-                        disabled={
-                          busyKey === "city:create" ||
-                          busyKey === `city:save:${editingCityId}`
-                        }
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-ochre hover:bg-ochre-hover text-white text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
-                      >
-                        {editingCityId ? (
-                          <Save
-                            className="w-3.5 h-3.5 shrink-0"
-                            strokeWidth={1.8}
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <Plus
-                            className="w-3.5 h-3.5 shrink-0"
-                            strokeWidth={1.8}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span>
-                          {editingCityId ? "Salvează orașul" : "Adaugă oraș"}
-                        </span>
-                      </button>
-                    </div>
-                  </form>
-
-                  {/* Lista orașelor existente */}
-                  <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden divide-y divide-slate-100">
-                    {cities.length === 0 ? (
-                      <div className="p-6 text-center text-xs text-ink-muted">
-                        Nu există orașe definite încă.
-                      </div>
-                    ) : (
-                      cities.map((city) => {
-                        const isEditing = editingCityId === city.id;
-                        const isBusy =
-                          busyKey === `city:toggle:${city.id}` ||
-                          busyKey === `city:delete:${city.id}`;
-                        const isConfirmingDelete =
-                          confirmDeleteCityId === city.id;
-
-                        return (
-                          <div
-                            key={city.id}
-                            className={`p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
-                              isEditing ? "bg-emerald-50/40" : "hover:bg-slate-50/60"
-                            }`}
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-display font-bold text-sm text-ink truncate">
-                                  {city.name}
-                                </span>
-                                <span
-                                  className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-semibold ${
-                                    city.is_active
-                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                      : "bg-slate-100 text-ink-muted border-slate-200"
-                                  }`}
-                                >
-                                  {city.is_active ? "Activ" : "Ascuns"}
-                                </span>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-ink-muted">
-                                <span>{city.county || "Fără județ"}</span>
-                                <span>&middot;</span>
-                                <span>Ordine: {city.sort_order}</span>
-                              </div>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => startEditCity(city)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-ink text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
-                              >
-                                <Pencil
-                                  className="w-3.5 h-3.5 shrink-0"
-                                  strokeWidth={1.8}
-                                  aria-hidden="true"
-                                />
-                                <span>Editează</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => handleToggleCityActive(city)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-ink text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
-                              >
-                                {city.is_active ? (
-                                  <>
-                                    <EyeOff
-                                      className="w-3.5 h-3.5 shrink-0 text-amber-600"
-                                      strokeWidth={1.8}
-                                      aria-hidden="true"
-                                    />
-                                    <span>Ascunde</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Eye
-                                      className="w-3.5 h-3.5 shrink-0 text-emerald-600"
-                                      strokeWidth={1.8}
-                                      aria-hidden="true"
-                                    />
-                                    <span>Activează</span>
-                                  </>
-                                )}
-                              </button>
-
-                              {isConfirmingDelete ? (
-                                <div className="inline-flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => handleDeleteCity(city.id)}
-                                    className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
-                                  >
-                                    Confirmă
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => setConfirmDeleteCityId(null)}
-                                    className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-ink text-xs font-semibold transition-colors cursor-pointer"
-                                  >
-                                    Nu
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => setConfirmDeleteCityId(city.id)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
-                                >
-                                  <Trash2
-                                    className="w-3.5 h-3.5 shrink-0"
-                                    strokeWidth={1.8}
-                                    aria-hidden="true"
-                                  />
-                                  <span>Șterge</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </section>
-              </div>
+                </div>
+              </section>
             </div>
           )}
 

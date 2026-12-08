@@ -26,7 +26,21 @@ export function parseIsoDateUtcMs(dateStr: string): number | null {
   }
 
   const ms = Date.UTC(year, month - 1, day);
-  return Number.isFinite(ms) ? ms : null;
+  if (!Number.isFinite(ms)) {
+    return null;
+  }
+
+  // Verificare round-trip calendaristică: previne rollover tacit (ex: 2026-02-31 -> 3 martie)
+  const check = new Date(ms);
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return ms;
 }
 
 export const createBookingSchema = z
@@ -84,6 +98,16 @@ export const createBookingSchema = z
         path: ["end_date"],
         message:
           "Data de returnare (sfârșit) nu poate fi anterioară datei de preluare (început).",
+      });
+      return;
+    }
+
+    const totalDays = Math.round((endMs - startMs) / (1000 * 60 * 60 * 24)) + 1;
+    if (totalDays > 365) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["end_date"],
+        message: "Durata unei rezervări nu poate depăși 365 de zile.",
       });
     }
   });

@@ -36,6 +36,7 @@ import {
   normalizePromoCode,
   type MarketingTemplate,
 } from "@/lib/marketing/promo";
+import { exportRowsToCsv } from "@/lib/utils/csv";
 import type {
   AdminMarketingData,
   MarketingAudienceSegment,
@@ -158,43 +159,6 @@ function isoToDateInput(iso: string | null | undefined): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return "";
   return parsed.toISOString().slice(0, 10);
-}
-
-/**
- * Helper pur pentru exportul CSV cu BOM UTF-8 (compatibil Excel / Meta Ads /
- * Brevo / Mailchimp cu diacritice românești corecte).
- */
-function exportRowsToCsv(
-  filename: string,
-  headers: string[],
-  rows: (string | number | boolean | null | undefined)[][]
-) {
-  const escapeCell = (
-    value: string | number | boolean | null | undefined
-  ): string => {
-    const str = value === null || value === undefined ? "" : String(value);
-    if (/[",\n\r;]/.test(str)) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
-
-  const csvContent =
-    "\uFEFF" +
-    [
-      headers.map(escapeCell).join(","),
-      ...rows.map((row) => row.map(escapeCell).join(",")),
-    ].join("\r\n");
-
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.setAttribute("download", filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
 }
 
 function todayStamp(): string {

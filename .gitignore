@@ -19,9 +19,9 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# Local env files (NU urca niciodata cheile reale in Git!)
-.env
-.env*.local
+# Local & environment files (NU urca niciodata cheile reale in Git!)
+.env*
+!.env.example
 
 # Vercel
 .vercel
