@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowRight,
@@ -13,6 +12,7 @@ import {
   Mail,
 } from "lucide-react";
 import { signInAction } from "@/app/actions/auth";
+import { sanitizeInternalRedirect } from "@/lib/security/url";
 
 /**
  * Pagina de Autentificare (`/login`) — Client Component.
@@ -26,7 +26,6 @@ import { signInAction } from "@/app/actions/auth";
  *   `router.refresh()` pentru a reîmprospăta sesiunea în Server Components.
  */
 export default function LoginPage() {
-  const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -45,14 +44,31 @@ export default function LoginPage() {
     setLoading(true);
     const formData = new FormData(event.currentTarget);
 
+    // Preluăm opțional parametrul `?redirectTo=...` (sanitizat strict intern)
+    const rawRedirect =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("redirectTo")
+        : null;
+    const requestedRedirect = sanitizeInternalRedirect(rawRedirect, "/profil");
+    formData.set("redirectTo", requestedRedirect);
+
+    let redirecting = false;
+
     try {
       const result = await signInAction(formData);
 
       if (result && "error" in result && result.error) {
         setErrorMsg(result.error);
       } else {
-        router.push("/profil");
-        router.refresh();
+        // Navigăm printr-o încărcare completă (`window.location.assign`) pentru a evita
+        // cache-ul Router-ului Next.js (care poate avea un redirect `/profil -> /login`
+        // dinainte de autentificare) și pentru a trimite imediat cookie-urile noi de sesiune.
+        redirecting = true;
+        const safeTarget = sanitizeInternalRedirect(
+          result?.data?.redirectTo ?? requestedRedirect,
+          "/profil"
+        );
+        window.location.assign(safeTarget);
       }
     } catch (err) {
       // Dacă signInAction apelează redirect(), Next.js aruncă o eroare internă NEXT_REDIRECT
@@ -61,6 +77,7 @@ export default function LoginPage() {
           ? String((err as { digest?: unknown }).digest ?? "")
           : "";
       if (digest.startsWith("NEXT_REDIRECT")) {
+        redirecting = true;
         return;
       }
 
@@ -70,7 +87,9 @@ export default function LoginPage() {
           : "Nu am putut contacta serverul. Verifică conexiunea la internet și încearcă din nou."
       );
     } finally {
-      setLoading(false);
+      if (!redirecting) {
+        setLoading(false);
+      }
     }
   }
 

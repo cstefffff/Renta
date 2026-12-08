@@ -1,8 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowRight,
@@ -10,14 +9,21 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Loader2,
   Lock,
   Mail,
   MapPin,
   Phone,
+  Search,
   User,
   UserPlus,
 } from "lucide-react";
 import { signUpAction } from "@/app/actions/auth";
+import { lookupCompanyByCuiAction } from "@/app/actions/trust";
+import {
+  normalizeRomanianCui,
+  validateRomanianCuiChecksum,
+} from "@/lib/anaf/client";
 import { RENTA_CITIES } from "@/lib/types/database";
 
 /**
@@ -30,7 +36,6 @@ import { RENTA_CITIES } from "@/lib/types/database";
  *   doar atunci când `platform_settings.allow_new_registrations === true`.
  */
 export function RegisterFormClient() {
-  const router = useRouter();
   const [accountType, setAccountType] = useState<"individual" | "company">(
     "individual"
   );
@@ -39,6 +44,126 @@ export function RegisterFormClient() {
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Stări controlate pentru cardul Business + auto-completare din Registrul Public ANAF.
+  // Explicație C/Java:
+  // - `useRef` se comportă ca un câmp de instanță mutabil (`private int requestSeq`)
+  //   care persistă între re-randări fără a declanșa re-randarea componentei.
+  // - Incrementând `lookupRequestIdRef.current` la fiecare cerere nouă, ignorăm
+  //   răspunsurile asincrone ajunse târziu (protecție anti race-condition).
+  const [companyCui, setCompanyCui] = useState<string>("");
+  const [companyDisplayName, setCompanyDisplayName] = useState<string>("");
+  const [companyNameFromAnaf, setCompanyNameFromAnaf] =
+    useState<boolean>(false);
+  const [anafLookupLoading, setAnafLookupLoading] = useState<boolean>(false);
+  const [anafLookupResult, setAnafLookupResult] = useState<{
+    cui: string;
+    denumire: string;
+    adresa: string;
+  } | null>(null);
+  const [anafLookupError, setAnafLookupError] = useState<string | null>(null);
+  const lookupRequestIdRef = useRef<number>(0);
+  const lastLookedUpCuiRef = useRef<string>("");
+
+  const runAnafLookup = useCallback(
+    async (rawCui: string, options?: { force?: boolean }) => {
+      const digits = normalizeRomanianCui(rawCui);
+
+      if (!digits) {
+        setAnafLookupResult(null);
+        setAnafLookupError(
+          "Introdu CUI-ul firmei (ex: RO14399840 sau 14399840) pentru preluarea din ANAF."
+        );
+        return;
+      }
+
+      if (!validateRomanianCuiChecksum(digits)) {
+        setAnafLookupResult(null);
+        setAnafLookupError(
+          "CUI-ul introdus nu are o cifră de control validă ANAF. Verifică cifrele sau completează denumirea manual."
+        );
+        return;
+      }
+
+      if (!options?.force && lastLookedUpCuiRef.current === digits) {
+        return;
+      }
+
+      const requestId = ++lookupRequestIdRef.current;
+      lastLookedUpCuiRef.current = digits;
+      setAnafLookupLoading(true);
+      setAnafLookupError(null);
+
+      try {
+        const res = await lookupCompanyByCuiAction(rawCui);
+        if (lookupRequestIdRef.current !== requestId) {
+          return;
+        }
+
+        if (res.success && res.data) {
+          setAnafLookupResult({
+            cui: res.data.cui,
+            denumire: res.data.denumire,
+            adresa: res.data.adresa,
+          });
+          setCompanyDisplayName(res.data.denumire);
+          setCompanyNameFromAnaf(true);
+          setAnafLookupError(null);
+        } else {
+          setAnafLookupResult(null);
+          setAnafLookupError(
+            res.error ||
+              "Nu am putut prelua denumirea firmei din ANAF. O poți introduce manual mai jos."
+          );
+        }
+      } catch {
+        if (lookupRequestIdRef.current !== requestId) {
+          return;
+        }
+        setAnafLookupResult(null);
+        setAnafLookupError(
+          "Serviciul public ANAF nu a putut fi contactat momentan. Poți introduce manual denumirea firmei."
+        );
+      } finally {
+        if (lookupRequestIdRef.current === requestId) {
+          setAnafLookupLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  // Auto-lookup ANAF cu debounce 650ms când CUI-ul tastat are cifră de control validă.
+  useEffect(() => {
+    if (accountType !== "company") {
+      return;
+    }
+
+    const digits = normalizeRomanianCui(companyCui);
+
+    if (!digits) {
+      lastLookedUpCuiRef.current = "";
+      setAnafLookupResult(null);
+      setAnafLookupError(null);
+      return;
+    }
+
+    if (!validateRomanianCuiChecksum(digits)) {
+      return;
+    }
+
+    if (digits === lastLookedUpCuiRef.current) {
+      return;
+    }
+
+    const timerId = window.setTimeout(() => {
+      void runAnafLookup(companyCui);
+    }, 650);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [accountType, companyCui, runAnafLookup]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -56,6 +181,8 @@ export function RegisterFormClient() {
     const formData = new FormData(event.currentTarget);
     formData.set("account_type", accountType);
 
+    let redirecting = false;
+
     try {
       const result = await signUpAction(formData);
 
@@ -66,14 +193,15 @@ export function RegisterFormClient() {
         result.success &&
         result.data?.requiresEmailConfirmation === false
       ) {
-        // Contul a fost creat și autentificat automat -> mergem direct la profil
-        router.push("/profil");
-        router.refresh();
+        // Contul a fost creat și autentificat automat -> încărcare completă către `/profil`
+        // pentru a trimite imediat cookie-urile noi și a evita cache-ul Next.js Router.
+        redirecting = true;
+        window.location.assign("/profil");
       } else if (result && "message" in result && result.message) {
         setSuccessMsg(result.message);
       } else {
-        router.push("/profil");
-        router.refresh();
+        redirecting = true;
+        window.location.assign("/profil");
       }
     } catch (err) {
       // Dacă Server Action-ul a făcut redirect(), Next.js gestionează navigarea
@@ -82,6 +210,7 @@ export function RegisterFormClient() {
           ? String((err as { digest?: unknown }).digest ?? "")
           : "";
       if (digest.startsWith("NEXT_REDIRECT")) {
+        redirecting = true;
         return;
       }
 
@@ -91,7 +220,9 @@ export function RegisterFormClient() {
           : "Nu am putut contacta serverul. Verifică conexiunea la internet și încearcă din nou."
       );
     } finally {
-      setLoading(false);
+      if (!redirecting) {
+        setLoading(false);
+      }
     }
   }
 
@@ -241,51 +372,206 @@ export function RegisterFormClient() {
             <input type="hidden" name="account_type" value={accountType} />
           </div>
 
-          {/* Nume complet sau Denumire firmă */}
+          {/* Prenume și Nume de familie — câmpuri obligatorii distincte (pregătit KYC) */}
           <div className="space-y-1.5">
-            <label
-              htmlFor="display_name"
-              className="block text-xs font-semibold text-ink"
-            >
-              {accountType === "company"
-                ? "Denumire firmă sau atelier"
-                : "Nume și prenume"}
-            </label>
-            <input
-              id="display_name"
-              name="display_name"
-              type="text"
-              required
-              autoComplete={accountType === "company" ? "organization" : "name"}
-              placeholder={
-                accountType === "company"
-                  ? "Ex: Atelier Scule Pro SRL"
-                  : "Ex: Andrei Popescu"
-              }
-              className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted/70 focus:border-ochre focus:ring-2 focus:ring-ochre/15 focus:outline-none transition-all"
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="first_name"
+                  className="block text-xs font-semibold text-ink"
+                >
+                  {accountType === "company"
+                    ? "Prenume reprezentant"
+                    : "Prenume"}{" "}
+                  <span className="text-rose-600" aria-hidden="true">
+                    *
+                  </span>
+                </label>
+                <input
+                  id="first_name"
+                  name="first_name"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={50}
+                  autoComplete="given-name"
+                  placeholder="Ex: Andrei"
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted/70 focus:border-ochre focus:ring-2 focus:ring-ochre/15 focus:outline-none transition-all"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="last_name"
+                  className="block text-xs font-semibold text-ink"
+                >
+                  {accountType === "company"
+                    ? "Nume reprezentant"
+                    : "Nume de familie"}{" "}
+                  <span className="text-rose-600" aria-hidden="true">
+                    *
+                  </span>
+                </label>
+                <input
+                  id="last_name"
+                  name="last_name"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={50}
+                  autoComplete="family-name"
+                  placeholder="Ex: Popescu"
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted/70 focus:border-ochre focus:ring-2 focus:ring-ochre/15 focus:outline-none transition-all"
+                />
+              </div>
+            </div>
+            <p className="text-[11px] text-ink-muted">
+              Introdu prenumele și numele exact ca în actul de identitate
+              (necesar pentru verificarea identității).
+            </p>
           </div>
 
-          {/* Câmp CUI afișat condițional doar pentru conturi Business */}
+          {/* Date firmă (CUI cu auto-completare ANAF -> Denumire firmă) doar pentru conturi Business */}
           {accountType === "company" && (
-            <div className="space-y-1.5 p-4 rounded-xl border border-ochre/25 bg-ochre-light/40">
-              <label
-                htmlFor="company_cui"
-                className="block text-xs font-semibold text-ink"
-              >
-                CUI / CIF firmă
-              </label>
-              <input
-                id="company_cui"
-                name="company_cui"
-                type="text"
-                placeholder="Ex: RO12345678"
-                className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-ink font-mono uppercase placeholder:font-sans placeholder:normal-case placeholder:text-ink-muted/70 focus:border-ochre focus:ring-2 focus:ring-ochre/15 focus:outline-none transition-all"
-              />
-              <p className="text-[11px] text-ink-muted">
-                Vei putea verifica firma în Registrul ANAF direct din profil
-                pentru insigna de firmă verificată.
-              </p>
+            <div className="space-y-4 p-4 rounded-xl border border-ochre/25 bg-ochre-light/40">
+              {/* 1. CUI / CIF firmă (primul — declanșează auto-completarea ANAF) */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="company_cui"
+                  className="block text-xs font-semibold text-ink"
+                >
+                  CUI / CIF firmă
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    id="company_cui"
+                    name="company_cui"
+                    type="text"
+                    value={companyCui}
+                    onChange={(e) => {
+                      const nextValue = e.target.value;
+                      setCompanyCui(nextValue);
+                      const nextDigits = normalizeRomanianCui(nextValue);
+                      if (
+                        anafLookupResult &&
+                        nextDigits !== anafLookupResult.cui
+                      ) {
+                        setAnafLookupResult(null);
+                        setCompanyNameFromAnaf(false);
+                      }
+                      if (anafLookupError) {
+                        setAnafLookupError(null);
+                      }
+                    }}
+                    placeholder="Ex: RO14399840 sau 14399840"
+                    className="w-full flex-1 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-base sm:text-sm text-ink font-mono uppercase placeholder:font-sans placeholder:normal-case placeholder:text-ink-muted/70 focus:border-ochre focus:ring-2 focus:ring-ochre/15 focus:outline-none transition-all"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void runAnafLookup(companyCui, { force: true })}
+                    disabled={anafLookupLoading || !companyCui.trim()}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl border border-ochre/30 bg-white hover:bg-ochre-light/70 text-ochre font-semibold text-xs whitespace-nowrap shrink-0 transition-all disabled:opacity-50 cursor-pointer"
+                  >
+                    {anafLookupLoading ? (
+                      <Loader2
+                        className="w-3.5 h-3.5 animate-spin shrink-0"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Search
+                        className="w-3.5 h-3.5 shrink-0"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>
+                      {anafLookupLoading ? "Se caută..." : "Caută"}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Confirmare verde compactă cu datele preluate din Registrul ANAF */}
+                {anafLookupResult && (
+                  <div
+                    role="status"
+                    className="rounded-lg border border-emerald-200 bg-emerald-50/90 px-3 py-2 text-xs text-emerald-900 flex items-start gap-2"
+                  >
+                    <CheckCircle2
+                      className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5"
+                      strokeWidth={1.8}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-semibold text-emerald-950 break-words">
+                        {anafLookupResult.denumire}
+                      </div>
+                      <div className="text-[11px] text-emerald-900/80 break-words">
+                        Sediu social: {anafLookupResult.adresa}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Eroare discretă ANAF (nu blochează completarea manuală) */}
+                {anafLookupError && (
+                  <div
+                    role="status"
+                    className="rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs text-amber-900 flex items-start gap-2"
+                  >
+                    <AlertCircle
+                      className="w-4 h-4 text-amber-600 shrink-0 mt-0.5"
+                      strokeWidth={1.8}
+                      aria-hidden="true"
+                    />
+                    <span>{anafLookupError}</span>
+                  </div>
+                )}
+
+                <p className="text-[11px] text-ink-muted">
+                  Introdu CUI-ul pentru a completa automat denumirea firmei din
+                  Registrul ANAF. Ulterior vei putea activa insigna de firmă
+                  verificată direct din profil.
+                </p>
+              </div>
+
+              {/* 2. Denumire firmă sau atelier (al doilea, auto-completat din ANAF și editabil) */}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <label
+                    htmlFor="display_name"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Denumire firmă sau atelier{" "}
+                    <span className="text-rose-600" aria-hidden="true">
+                      *
+                    </span>
+                  </label>
+                  {companyNameFromAnaf && anafLookupResult && (
+                    <span className="text-[11px] font-medium text-emerald-700">
+                      Completat automat din ANAF
+                    </span>
+                  )}
+                </div>
+                <input
+                  id="display_name"
+                  name="display_name"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  autoComplete="organization"
+                  value={companyDisplayName}
+                  onChange={(e) => {
+                    setCompanyDisplayName(e.target.value);
+                    if (companyNameFromAnaf) {
+                      setCompanyNameFromAnaf(false);
+                    }
+                  }}
+                  placeholder="Ex: Atelier Scule Pro SRL"
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-muted/70 focus:border-ochre focus:ring-2 focus:ring-ochre/15 focus:outline-none transition-all"
+                />
+              </div>
             </div>
           )}
 

@@ -21,6 +21,7 @@ import {
   EyeOff,
   FileText,
   Info,
+  Landmark,
   LayoutDashboard,
   MapPin,
   Megaphone,
@@ -65,6 +66,7 @@ import {
 } from "@/app/actions/admin";
 import { AdminSettingsTab } from "./AdminSettingsTab";
 import { AdminMarketingTab } from "./AdminMarketingTab";
+import { AdminFinancialKpiTab } from "./AdminFinancialKpiTab";
 import { AdminUserBanPanel } from "./AdminUserBanPanel";
 import { AdminListingEditModal } from "./AdminListingEditModal";
 import {
@@ -77,6 +79,7 @@ import {
 } from "@/lib/constants/categories";
 import { getCategoryIconComponent } from "@/lib/constants/category-icons";
 import { normalizeCityKey } from "@/lib/constants/romania-map";
+import type { AdminFinancialKpiDataset } from "@/lib/admin/kpi-targets";
 import type {
   AdminBookingRow,
   AdminBreakdownItem,
@@ -116,10 +119,12 @@ import type {
 interface AdminDashboardClientProps {
   initialData: AdminDashboardData;
   marketingData: AdminMarketingData;
+  financialKpiData: AdminFinancialKpiDataset;
 }
 
 type AdminTab =
   | "overview"
+  | "financial"
   | "users"
   | "listings"
   | "bookings"
@@ -423,6 +428,7 @@ function BreakdownChartCard({
 export function AdminDashboardClient({
   initialData,
   marketingData,
+  financialKpiData,
 }: AdminDashboardClientProps) {
   const router = useRouter();
   const [data, setData] = useState<AdminDashboardData>(initialData);
@@ -1668,6 +1674,11 @@ export function AdminDashboardClient({
       id: "overview",
       label: "Overview & Metrici",
       icon: LayoutDashboard,
+    },
+    {
+      id: "financial",
+      label: "Financiar",
+      icon: Landmark,
     },
     {
       id: "users",
@@ -5011,6 +5022,16 @@ export function AdminDashboardClient({
               cities={data.cities}
               platformSettings={platformSettings}
               onOpenSettingsTab={() => setActiveTab("settings")}
+              onRefresh={() => router.refresh()}
+            />
+          )}
+
+          {/* ==============================================================
+              TAB 10: FINANCIAR & BUSINESS KPI (ADMIN_KPI_SPEC)
+              ============================================================== */}
+          {activeTab === "financial" && (
+            <AdminFinancialKpiTab
+              initialData={financialKpiData}
               onRefresh={() => router.refresh()}
             />
           )}

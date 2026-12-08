@@ -7,6 +7,11 @@ import { getSupabaseEnv } from "@/lib/supabase/config";
 import { checkRateLimit } from "@/lib/security/rate-limit";
 import { validateUploadedImageFile } from "@/lib/security/file-validation";
 import {
+  lookupCompanyInAnaf,
+  normalizeRomanianCui,
+  validateRomanianCuiChecksum,
+} from "@/lib/anaf/client";
+import {
   assertAccountActiveForWrite,
   isActiveAdminUser,
 } from "@/lib/platform/settings";
@@ -143,40 +148,6 @@ function hashOtpCode(userId: string, phone: string, code: string): string {
   }
 
   return createHash("sha256").update(payload).digest("hex");
-}
-
-/**
- * Algoritmul oficial de validare a cifrei de control pentru CUI / CIF românesc.
- *
- * Explicație matematică (cheia de test oficială ANAF: `753217532`):
- * 1. Se elimină prefixul `RO` (dacă există) și spațiile.
- * 2. Lungimea trebuie să fie între 2 și 10 cifre.
- * 3. Ultima cifră este cifra de control `c`.
- * 4. Celelalte cifre se aliniază la dreapta pe 9 poziții (pad cu `'0'` la stânga)
- *    și se înmulțesc pozițional cu cheia `753217532`.
- * 5. `computed = (sum * 10) % 11`; dacă `computed === 10`, atunci `computed = 0`.
- * 6. CUI-ul este valid dacă `computed === c`.
- */
-function validateRomanianCuiChecksum(digits: string): boolean {
-  if (!/^\d{2,10}$/.test(digits)) {
-    return false;
-  }
-
-  const controlDigit = Number(digits[digits.length - 1]);
-  const body = digits.slice(0, -1).padStart(9, "0");
-  const weights = [7, 5, 3, 2, 1, 7, 5, 3, 2];
-
-  let sum = 0;
-  for (let i = 0; i < 9; i++) {
-    sum += Number(body[i]) * weights[i];
-  }
-
-  let computed = (sum * 10) % 11;
-  if (computed === 10) {
-    computed = 0;
-  }
-
-  return computed === controlDigit;
 }
 
 function getExtensionFromMime(mimeType: string): string {
@@ -451,12 +422,7 @@ export async function verifyCompanyAnafAction(
     );
   }
 
-  // Eliminăm prefixul opțional "RO" și orice spații / cratime
-  const digits = (rawCui ?? "")
-    .trim()
-    .toUpperCase()
-    .replace(/^RO/i, "")
-    .replace(/[\s\-]/g, "");
+  const digits = normalizeRomanianCui(rawCui ?? "");
 
   if (!validateRomanianCuiChecksum(digits)) {
     return errorResponse(
@@ -464,80 +430,19 @@ export async function verifyCompanyAnafAction(
     );
   }
 
-  const todayIso = new Date().toISOString().slice(0, 10);
-  let result: AnafCompanyResult | null = null;
-
-  try {
-    const response = await fetch(
-      "https://webservicesp.anaf.ro/api/PlatitorTvaRest/v9/tva",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify([{ cui: Number(digits), data: todayIso }]),
-        signal: AbortSignal.timeout(6000),
-      }
-    );
-
-    if (response.ok) {
-      const payload = (await response.json()) as {
-        found?: Array<{
-          date_generale?: {
-            cui?: number | string;
-            denumire?: string;
-            adresa?: string;
-            stare_inregistrare?: string;
-          };
-        }>;
-        notFound?: Array<number | string>;
-      };
-
-      const generalData = payload?.found?.[0]?.date_generale;
-      if (generalData && (generalData.denumire || generalData.adresa)) {
-        const stare = String(
-          generalData.stare_inregistrare ?? "INREGISTRAT"
-        ).trim();
-        const stareUpper = stare.toUpperCase();
-        if (
-          stareUpper.includes("RADIAT") ||
-          stareUpper.includes("RADIERE") ||
-          stareUpper.includes("INACTIV")
-        ) {
-          return errorResponse(
-            `Firma asociată CUI-ului ${digits} apare ca inactivă sau radiată în registrul ANAF (${stare}).`
-          );
-        }
-
-        result = {
-          cui: String(generalData.cui ?? digits),
-          denumire: String(
-            generalData.denumire ?? `Firmă CUI ${digits}`
-          ).trim(),
-          adresa: String(generalData.adresa ?? "Sediu înregistrat ANAF").trim(),
-          stare,
-          source: "anaf_live",
-        };
-      } else if (
-        Array.isArray(payload?.notFound) &&
-        payload.notFound.length > 0
-      ) {
-        return errorResponse(
-          `CUI-ul ${digits} are cifră de control validă, dar nu a fost găsit activ în registrul public ANAF.`
-        );
-      }
-    }
-  } catch {
-    // Indisponibilitate temporară ANAF — fail-closed mai jos
-  }
+  const lookup = await lookupCompanyInAnaf(digits);
 
   // FAIL-CLOSED: Nu acordăm niciodată `kyb_verified = TRUE` fără confirmare live ANAF!
-  if (!result) {
-    return errorResponse(
-      "Serviciul public ANAF nu a răspuns în acest moment. Nu putem confirma CUI-ul fără validare live — te rugăm să reîncerci peste câteva minute."
-    );
+  if (!lookup.ok) {
+    if (lookup.code === "service_unavailable") {
+      return errorResponse(
+        "Serviciul public ANAF nu a răspuns în acest moment. Nu putem confirma CUI-ul fără validare live — te rugăm să reîncerci peste câteva minute."
+      );
+    }
+    return errorResponse(lookup.error);
   }
+
+  const result = lookup.data;
 
   const { data: saved, error: rpcError } = await supabase.rpc(
     "complete_company_kyb_verification",
@@ -567,6 +472,91 @@ export async function verifyCompanyAnafAction(
   return successResponse(
     `Firma ${result.denumire} (CUI ${result.cui}) a fost verificată live prin ANAF!`,
     result
+  );
+}
+
+// ============================================================================
+// 3B. M21.7 — AUTO-COMPLETARE FIRMĂ DIN REGISTRUL PUBLIC ANAF (STRICT READ-ONLY)
+// (`lookupCompanyByCuiAction`)
+// ============================================================================
+/**
+ * Interoghează strict READ-ONLY Registrul Public ANAF v9 pentru auto-completarea
+ * câmpurilor `Denumire firmă` și sediu social în formularele `/inregistrare`
+ * (neautentificat) și `/profil` (autentificat).
+ *
+ * Explicație C / Java:
+ * - Metodă pură de tip `GET / query` (NU efectuează nicio scriere în PostgreSQL
+ *   și NU modifică flag-ul `kyb_verified` — acesta rămâne protejat exclusiv prin
+ *   `verifyCompanyAnafAction` + RPC `complete_company_kyb_verification`).
+ * - Protejată anti-abuz prin rate limiting diferențiat:
+ *     - utilizator autentificat -> `anaf:lookup:u:${user.id}` (20 cereri / 5 min)
+ *     - apel anonim (`/inregistrare`) -> bucket per prefix CUI
+ *       `anaf:lookup:anon:${digits.slice(0, 6)}` + bucket global
+ *       `anaf:lookup:anon:global` (40 cereri / 5 min).
+ */
+export async function lookupCompanyByCuiAction(
+  rawCui: string
+): Promise<ActionResponse<AnafCompanyResult>> {
+  const digits = normalizeRomanianCui(rawCui ?? "");
+
+  if (!validateRomanianCuiChecksum(digits)) {
+    return errorResponse(
+      "CUI-ul introdus nu are o cifră de control validă ANAF. Verifică cifrele și încearcă din nou."
+    );
+  }
+
+  // Determinăm neinvaziv dacă apelantul este autentificat (funcționează și neautentificat)
+  let userId: string | null = null;
+  try {
+    const { isConfigured } = getSupabaseEnv();
+    if (isConfigured) {
+      const supabase = await createClient();
+      if (supabase) {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        userId = user?.id ?? null;
+      }
+    }
+  } catch {
+    userId = null;
+  }
+
+  if (userId) {
+    const rl = checkRateLimit(`anaf:lookup:u:${userId}`, 20, 5 * 60_000);
+    if (!rl.allowed) {
+      return errorResponse(
+        `Ai efectuat prea multe căutări ANAF într-un timp scurt. Așteaptă ${rl.retryAfterSeconds} secunde.`
+      );
+    }
+  } else {
+    const globalRl = checkRateLimit("anaf:lookup:anon:global", 40, 5 * 60_000);
+    if (!globalRl.allowed) {
+      return errorResponse(
+        `Serviciul de căutare CUI este temporar aglomerat. Reîncearcă peste ${globalRl.retryAfterSeconds} secunde.`
+      );
+    }
+
+    const prefixRl = checkRateLimit(
+      `anaf:lookup:anon:${digits.slice(0, 6)}`,
+      10,
+      5 * 60_000
+    );
+    if (!prefixRl.allowed) {
+      return errorResponse(
+        `Prea multe căutări consecutive pentru acest CUI. Așteaptă ${prefixRl.retryAfterSeconds} secunde.`
+      );
+    }
+  }
+
+  const lookup = await lookupCompanyInAnaf(digits);
+  if (!lookup.ok) {
+    return errorResponse(lookup.error);
+  }
+
+  return successResponse(
+    `Date preluate din Registrul Public ANAF pentru ${lookup.data.denumire} (CUI ${lookup.data.cui}).`,
+    lookup.data
   );
 }
 

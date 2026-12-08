@@ -122,6 +122,9 @@ export interface ProfilePrivate {
   // Preferință GDPR comunicări comerciale (Faza 19 / Migrația 012):
   marketing_opt_in?: boolean;
   marketing_opt_in_updated_at?: string | null;
+  // Câmpuri KYB agregate opțional pe server din `public.profiles` pentru formularul `/profil`:
+  company_legal_name?: string | null;
+  company_address?: string | null;
 }
 
 /**
@@ -436,6 +439,7 @@ export interface AnafCompanyResult {
   denumire: string;
   adresa: string;
   stare: string;
+  active: boolean;
   source: "anaf_live" | "checksum_fallback";
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Building2,
@@ -9,21 +9,28 @@ import {
   CheckCircle2,
   AlertCircle,
   Circle,
+  Loader2,
   Lock,
   MapPin,
   Pencil,
   Phone,
   Save,
+  Search,
   ShieldCheck,
   User,
   X,
 } from "lucide-react";
 import { updateProfileAction } from "@/app/actions/auth";
 import {
+  lookupCompanyByCuiAction,
   requestPhoneOtpAction,
   verifyPhoneOtpAction,
   verifyCompanyAnafAction,
 } from "@/app/actions/trust";
+import {
+  normalizeRomanianCui,
+  validateRomanianCuiChecksum,
+} from "@/lib/anaf/client";
 import { RENTA_CITIES, type PlatformCity } from "@/lib/types/database";
 
 /**
@@ -38,6 +45,8 @@ import { RENTA_CITIES, type PlatformCity } from "@/lib/types/database";
 export interface ProfileData {
   id: string;
   email: string;
+  first_name: string;
+  last_name: string;
   full_name: string;
   account_type: "individual" | "company";
   company_cui: string | null;
@@ -59,6 +68,24 @@ interface ProfileFormProps {
   cities?: readonly (string | Pick<PlatformCity, "name">)[];
 }
 
+/**
+ * Verifică dacă denumirea firmei este goală sau coincide încă cu numele personal
+ * (`Prenume Nume`), situație în care putem auto-completa denumirea oficială din ANAF.
+ */
+function isEmptyOrPersonalName(
+  companyName: string,
+  first: string,
+  last: string
+): boolean {
+  const cleanCompany = companyName.trim().replace(/\s+/g, " ").toLowerCase();
+  if (!cleanCompany) return true;
+  const cleanPersonal = `${first} ${last}`
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+  return Boolean(cleanPersonal) && cleanCompany === cleanPersonal;
+}
+
 export function ProfileForm({ profile, cities }: ProfileFormProps) {
   const router = useRouter();
   const baseCities: readonly string[] =
@@ -75,6 +102,26 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
   const [accountType, setAccountType] = useState<"individual" | "company">(
     profile.account_type || "individual"
   );
+  // Câmpuri controlate în formularul de editare:
+  // Păstrează intacte `firstName` și `lastName` la trecerea Personal <-> Business
+  // și permit auto-completarea `companyDisplayName` din Registrul Public ANAF.
+  const [firstName, setFirstName] = useState(profile.first_name ?? "");
+  const [lastName, setLastName] = useState(profile.last_name ?? "");
+  const [companyDisplayName, setCompanyDisplayName] = useState(
+    profile.full_name ?? ""
+  );
+  const [editCui, setEditCui] = useState(profile.company_cui ?? "");
+  const [anafLookupLoading, setAnafLookupLoading] = useState(false);
+  const [anafLookupResult, setAnafLookupResult] = useState<{
+    cui: string;
+    denumire: string;
+    adresa: string;
+  } | null>(null);
+  const [anafLookupError, setAnafLookupError] = useState<string | null>(null);
+  const [companyNameFromAnaf, setCompanyNameFromAnaf] = useState(false);
+  const editLookupRequestIdRef = useRef<number>(0);
+  const lastLookedUpEditCuiRef = useRef<string>("");
+
   const [selectedAvatarName, setSelectedAvatarName] = useState<string | null>(
     null
   );
@@ -123,6 +170,11 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
 
   // Sincronizăm stările locale când props-urile din Server Component se reîmprospătează
   useEffect(() => {
+    setAccountType(profile.account_type || "individual");
+    setFirstName(profile.first_name ?? "");
+    setLastName(profile.last_name ?? "");
+    setCompanyDisplayName(profile.full_name ?? "");
+    setEditCui(profile.company_cui ?? "");
     setDisplayPhone(profile.phone ?? null);
     setPhoneInput(profile.phone ?? "");
     setIsPhoneVerified(Boolean(profile.phone_verified));
@@ -132,6 +184,10 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
     setVerifiedCompanyName(profile.company_legal_name ?? null);
     setVerifiedCompanyAddress(profile.company_address ?? null);
   }, [
+    profile.account_type,
+    profile.first_name,
+    profile.last_name,
+    profile.full_name,
     profile.phone,
     profile.phone_verified,
     profile.company_cui,
@@ -140,8 +196,132 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
     profile.company_address,
   ]);
 
+  const runEditAnafLookup = useCallback(
+    async (rawCui: string, options?: { force?: boolean }) => {
+      const digits = normalizeRomanianCui(rawCui);
+
+      if (!digits) {
+        setAnafLookupResult(null);
+        setAnafLookupError(
+          "Introdu CUI-ul firmei (ex: RO14399840 sau 14399840) pentru preluarea din ANAF."
+        );
+        return;
+      }
+
+      if (!validateRomanianCuiChecksum(digits)) {
+        setAnafLookupResult(null);
+        setAnafLookupError(
+          "CUI-ul introdus nu are o cifră de control validă ANAF. Verifică cifrele sau completează denumirea manual."
+        );
+        return;
+      }
+
+      if (!options?.force && lastLookedUpEditCuiRef.current === digits) {
+        return;
+      }
+
+      const requestId = ++editLookupRequestIdRef.current;
+      lastLookedUpEditCuiRef.current = digits;
+      setAnafLookupLoading(true);
+      setAnafLookupError(null);
+
+      try {
+        const res = await lookupCompanyByCuiAction(rawCui);
+        if (editLookupRequestIdRef.current !== requestId) {
+          return;
+        }
+
+        if (res.success && res.data) {
+          setAnafLookupResult({
+            cui: res.data.cui,
+            denumire: res.data.denumire,
+            adresa: res.data.adresa,
+          });
+          setCompanyDisplayName(res.data.denumire);
+          setCompanyNameFromAnaf(true);
+          setAnafLookupError(null);
+        } else {
+          setAnafLookupResult(null);
+          setAnafLookupError(
+            res.error ||
+              "Nu am putut prelua denumirea firmei din ANAF. O poți introduce manual mai jos."
+          );
+        }
+      } catch {
+        if (editLookupRequestIdRef.current !== requestId) {
+          return;
+        }
+        setAnafLookupResult(null);
+        setAnafLookupError(
+          "Serviciul public ANAF nu a putut fi contactat momentan. Poți introduce manual denumirea firmei."
+        );
+      } finally {
+        if (editLookupRequestIdRef.current === requestId) {
+          setAnafLookupLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  // Auto-lookup ANAF cu debounce 650ms în modul editare Business pe CUI valid.
+  useEffect(() => {
+    if (!isEditing || accountType !== "company") {
+      return;
+    }
+
+    const digits = normalizeRomanianCui(editCui);
+
+    if (!digits) {
+      lastLookedUpEditCuiRef.current = "";
+      setAnafLookupResult(null);
+      setAnafLookupError(null);
+      return;
+    }
+
+    if (!validateRomanianCuiChecksum(digits)) {
+      return;
+    }
+
+    if (digits === lastLookedUpEditCuiRef.current) {
+      return;
+    }
+
+    const timerId = window.setTimeout(() => {
+      void runEditAnafLookup(editCui);
+    }, 650);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [isEditing, accountType, editCui, runEditAnafLookup]);
+
   function handleStartEdit() {
+    const initialFirst = profile.first_name ?? "";
+    const initialLast = profile.last_name ?? "";
+    const initialDisplay = profile.full_name ?? "";
+    const initialCui = profile.company_cui ?? "";
+    const initialDigits = normalizeRomanianCui(initialCui);
+
+    // Dacă există deja un CUI salvat și valid, iar denumirea firmei este goală
+    // sau coincide încă cu numele personal, lăsăm `lastLookedUpEditCuiRef` gol
+    // ca efectul să pre-completeze automat o dată denumirea oficială din ANAF.
+    const shouldAutoFetchOnOpen =
+      validateRomanianCuiChecksum(initialDigits) &&
+      isEmptyOrPersonalName(initialDisplay, initialFirst, initialLast);
+
     setAccountType(profile.account_type || "individual");
+    setFirstName(initialFirst);
+    setLastName(initialLast);
+    setCompanyDisplayName(initialDisplay);
+    setEditCui(initialCui);
+    setAnafLookupLoading(false);
+    setAnafLookupResult(null);
+    setAnafLookupError(null);
+    setCompanyNameFromAnaf(false);
+    editLookupRequestIdRef.current += 1;
+    lastLookedUpEditCuiRef.current = shouldAutoFetchOnOpen ? "" : initialDigits;
+
     setSelectedAvatarName(null);
     setStatusMessage(null);
     setShowPhoneVerify(false);
@@ -151,6 +331,17 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
 
   function handleCancelEdit() {
     setAccountType(profile.account_type || "individual");
+    setFirstName(profile.first_name ?? "");
+    setLastName(profile.last_name ?? "");
+    setCompanyDisplayName(profile.full_name ?? "");
+    setEditCui(profile.company_cui ?? "");
+    setAnafLookupLoading(false);
+    setAnafLookupResult(null);
+    setAnafLookupError(null);
+    setCompanyNameFromAnaf(false);
+    editLookupRequestIdRef.current += 1;
+    lastLookedUpEditCuiRef.current = "";
+
     setSelectedAvatarName(null);
     setStatusMessage(null);
     setIsEditing(false);
@@ -275,12 +466,25 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
 
     const formData = new FormData(event.currentTarget);
     formData.set("account_type", accountType);
-    // Sincronizăm atât `display_name` (folosit de schema Zod) cât și `full_name`
-    const nameVal = String(
-      formData.get("display_name") || formData.get("full_name") || ""
-    ).trim();
-    formData.set("display_name", nameVal);
-    formData.set("full_name", nameVal);
+
+    // Normalizăm Prenume + Nume de familie și calculăm `display_name` / `full_name`
+    const firstNameVal = String(formData.get("first_name") ?? "")
+      .trim()
+      .replace(/\s+/g, " ");
+    const lastNameVal = String(formData.get("last_name") ?? "")
+      .trim()
+      .replace(/\s+/g, " ");
+    formData.set("first_name", firstNameVal);
+    formData.set("last_name", lastNameVal);
+
+    const displayNameVal =
+      accountType === "company"
+        ? String(formData.get("display_name") ?? "")
+            .trim()
+            .replace(/\s+/g, " ")
+        : `${firstNameVal} ${lastNameVal}`.trim();
+    formData.set("display_name", displayNameVal);
+    formData.set("full_name", displayNameVal);
 
     try {
       const result = await updateProfileAction(formData);
@@ -400,14 +604,62 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
 
         {/* Grilă curată cu datele salvate */}
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 space-y-1">
-            <dt className="text-[11px] font-medium text-ink-muted">
-              {isCompanyProfile ? "Denumire Business / Firmă" : "Nume / Denumire"}
-            </dt>
-            <dd className="text-sm font-semibold text-ink">
-              {profile.full_name}
-            </dd>
-          </div>
+          {isCompanyProfile ? (
+            <>
+              <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 space-y-1">
+                <dt className="text-[11px] font-medium text-ink-muted">
+                  Denumire firmă sau atelier
+                </dt>
+                <dd className="text-sm font-semibold text-ink">
+                  {profile.full_name}
+                </dd>
+              </div>
+
+              <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 space-y-1">
+                <dt className="text-[11px] font-medium text-ink-muted">
+                  Reprezentant
+                </dt>
+                <dd className="text-sm font-semibold text-ink">
+                  {[profile.first_name, profile.last_name]
+                    .map((part) => part.trim())
+                    .filter(Boolean)
+                    .join(" ") || (
+                    <span className="font-normal text-ink-muted">
+                      Necompletat
+                    </span>
+                  )}
+                </dd>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 space-y-1">
+                <dt className="text-[11px] font-medium text-ink-muted">
+                  Prenume
+                </dt>
+                <dd className="text-sm font-semibold text-ink">
+                  {profile.first_name.trim() || (
+                    <span className="font-normal text-ink-muted">
+                      Necompletat
+                    </span>
+                  )}
+                </dd>
+              </div>
+
+              <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 space-y-1">
+                <dt className="text-[11px] font-medium text-ink-muted">
+                  Nume de familie
+                </dt>
+                <dd className="text-sm font-semibold text-ink">
+                  {profile.last_name.trim() || (
+                    <span className="font-normal text-ink-muted">
+                      Necompletat
+                    </span>
+                  )}
+                </dd>
+              </div>
+            </>
+          )}
 
           <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 space-y-1">
             <dt className="text-[11px] font-medium text-ink-muted flex items-center gap-1">
@@ -424,7 +676,7 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
           {/* Rândul Telefon de contact + verificare OTP inline */}
           <div
             className={`rounded-xl border border-slate-200/80 bg-white p-3.5 space-y-2.5 ${
-              !isCompanyProfile || showPhoneVerify ? "sm:col-span-2" : ""
+              showPhoneVerify ? "sm:col-span-2" : ""
             }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -515,7 +767,7 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
                     placeholder="0740 123 456"
                     required
                     aria-label="Număr de telefon pentru verificare"
-                    className="catalog-input flex-1 font-mono"
+                    className="catalog-input text-base sm:text-sm flex-1 font-mono"
                   />
                   <button
                     type="submit"
@@ -560,7 +812,7 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
                       placeholder="Cod 6 cifre"
                       required
                       aria-label="Cod de confirmare de 6 cifre"
-                      className="catalog-input flex-1 font-mono tracking-[0.25em] text-center font-bold"
+                      className="catalog-input text-base sm:text-sm flex-1 font-mono tracking-[0.25em] text-center font-bold"
                     />
                     <button
                       type="submit"
@@ -589,11 +841,7 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
 
           {/* Rândul CUI / CIF Firmă + verificare ANAF inline (DOAR pentru cont Business) */}
           {isCompanyProfile && (
-            <div
-              className={`rounded-xl border border-slate-200/80 bg-white p-3.5 space-y-2.5 ${
-                showAnafVerify ? "sm:col-span-2" : ""
-              }`}
-            >
+            <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 space-y-2.5 sm:col-span-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <dt className="text-[11px] font-medium text-ink-muted flex items-center gap-1">
                   <Building2
@@ -696,7 +944,7 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
                       placeholder="RO14399840 sau 14399840"
                       required
                       aria-label="CUI sau CIF firmă pentru verificare ANAF"
-                      className="catalog-input flex-1 font-mono uppercase"
+                      className="catalog-input text-base sm:text-sm flex-1 font-mono uppercase"
                     />
                     <button
                       type="submit"
@@ -867,63 +1115,229 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
         <input type="hidden" name="account_type" value={accountType} />
       </div>
 
-      {/* 3. Nume / Denumire & Oraș */}
+      {/* 3. Prenume & Nume de familie (2 câmpuri obligatorii distincte, controlate) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-1.5">
           <label
-            htmlFor="display_name"
+            htmlFor="first_name"
             className="block text-xs font-semibold text-ink"
           >
             {accountType === "company"
-              ? "Denumire Business / Firmă *"
-              : "Nume și Prenume *"}
+              ? "Prenume reprezentant *"
+              : "Prenume *"}
           </label>
           <input
-            id="display_name"
-            name="display_name"
+            id="first_name"
+            name="first_name"
             type="text"
             required
             minLength={2}
-            defaultValue={profile.full_name}
-            placeholder={
-              accountType === "company"
-                ? "Ex: ProRent Utilaje SRL"
-                : "Ex: Andrei Popescu"
-            }
-            className="catalog-input"
+            maxLength={50}
+            autoComplete="given-name"
+            value={firstName}
+            onChange={(e) => setFirstName(e.target.value)}
+            placeholder="Ex: Andrei"
+            className="catalog-input text-base sm:text-sm"
           />
         </div>
 
         <div className="space-y-1.5">
           <label
-            htmlFor="city"
+            htmlFor="last_name"
             className="block text-xs font-semibold text-ink"
           >
-            <span className="inline-flex items-center gap-1">
-              <MapPin
-                className="w-3.5 h-3.5 text-ochre shrink-0"
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
-              <span>Oraș principal *</span>
-            </span>
+            {accountType === "company"
+              ? "Nume reprezentant *"
+              : "Nume de familie *"}
           </label>
-          <select
-            id="city"
-            name="city"
-            defaultValue={currentCity}
-            className="catalog-input"
-          >
-            {cityOptions.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
+          <input
+            id="last_name"
+            name="last_name"
+            type="text"
+            required
+            minLength={2}
+            maxLength={50}
+            autoComplete="family-name"
+            value={lastName}
+            onChange={(e) => setLastName(e.target.value)}
+            placeholder="Ex: Popescu"
+            className="catalog-input text-base sm:text-sm"
+          />
         </div>
       </div>
 
-      {/* 4. Date de Contact Protejate (Telefon + CUI Business) */}
+      {/* 3b. Card dedicat Business: CUI / CIF (auto-lookup ANAF) + Denumire firmă */}
+      {accountType === "company" && (
+        <div className="rounded-xl border border-ochre/25 bg-ochre-light/30 p-4 space-y-3">
+          <div className="flex items-center gap-2 border-b border-ochre/15 pb-2.5">
+            <Building2
+              className="w-4 h-4 text-ochre shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <span className="text-xs font-bold text-ink">
+              Date firmă (Business)
+            </span>
+          </div>
+
+          {/* 1. CUI / CIF Firmă (PRIMUL — declanșează auto-completarea ANAF) */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="company_cui"
+              className="block text-xs font-semibold text-ink"
+            >
+              CUI / CIF Firmă *
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                id="company_cui"
+                name="company_cui"
+                type="text"
+                required={accountType === "company"}
+                value={editCui}
+                onChange={(e) => {
+                  const nextValue = e.target.value;
+                  setEditCui(nextValue);
+                  const nextDigits = normalizeRomanianCui(nextValue);
+                  if (anafLookupResult && nextDigits !== anafLookupResult.cui) {
+                    setAnafLookupResult(null);
+                    setCompanyNameFromAnaf(false);
+                  }
+                  if (anafLookupError) {
+                    setAnafLookupError(null);
+                  }
+                }}
+                placeholder="Ex: RO14399840 sau 14399840"
+                className="catalog-input text-base sm:text-sm flex-1 font-mono uppercase placeholder:font-sans placeholder:normal-case"
+              />
+              <button
+                type="button"
+                onClick={() => void runEditAnafLookup(editCui, { force: true })}
+                disabled={anafLookupLoading || !editCui.trim()}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-lg border border-ochre/30 bg-white hover:bg-ochre-light/70 text-ochre font-semibold text-xs whitespace-nowrap shrink-0 transition-all disabled:opacity-50 cursor-pointer"
+              >
+                {anafLookupLoading ? (
+                  <Loader2
+                    className="w-3.5 h-3.5 animate-spin shrink-0"
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Search
+                    className="w-3.5 h-3.5 shrink-0"
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
+                )}
+                <span>
+                  {anafLookupLoading ? "Se caută..." : "Caută"}
+                </span>
+              </button>
+            </div>
+
+            {anafLookupResult && (
+              <div
+                role="status"
+                className="rounded-lg border border-emerald-200 bg-emerald-50/90 px-3 py-2 text-xs text-emerald-900 flex items-start gap-2"
+              >
+                <CheckCircle2
+                  className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-semibold text-emerald-950 break-words">
+                    {anafLookupResult.denumire}
+                  </div>
+                  <div className="text-[11px] text-emerald-900/80 break-words">
+                    Sediu social: {anafLookupResult.adresa}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {anafLookupError && (
+              <div
+                role="status"
+                className="rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs text-amber-900 flex items-start gap-2"
+              >
+                <AlertCircle
+                  className="w-4 h-4 text-amber-600 shrink-0 mt-0.5"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <span>{anafLookupError}</span>
+              </div>
+            )}
+          </div>
+
+          {/* 2. Denumire firmă sau atelier (IMEDIAT SUB CUI, auto-completată din ANAF) */}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <label
+                htmlFor="display_name"
+                className="block text-xs font-semibold text-ink"
+              >
+                Denumire firmă sau atelier *
+              </label>
+              {companyNameFromAnaf && anafLookupResult && (
+                <span className="text-[11px] font-medium text-emerald-700">
+                  Completat automat din ANAF
+                </span>
+              )}
+            </div>
+            <input
+              id="display_name"
+              name="display_name"
+              type="text"
+              required
+              minLength={2}
+              maxLength={100}
+              autoComplete="organization"
+              value={companyDisplayName}
+              onChange={(e) => {
+                setCompanyDisplayName(e.target.value);
+                if (companyNameFromAnaf) {
+                  setCompanyNameFromAnaf(false);
+                }
+              }}
+              placeholder="Ex: ProRent Utilaje SRL"
+              className="catalog-input text-base sm:text-sm"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* 3c. Oraș principal */}
+      <div className="space-y-1.5">
+        <label
+          htmlFor="city"
+          className="block text-xs font-semibold text-ink"
+        >
+          <span className="inline-flex items-center gap-1">
+            <MapPin
+              className="w-3.5 h-3.5 text-ochre shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <span>Oraș principal *</span>
+          </span>
+        </label>
+        <select
+          id="city"
+          name="city"
+          defaultValue={currentCity}
+          className="catalog-input text-base sm:text-sm"
+        >
+          {cityOptions.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* 4. Date de Contact Protejate (Telefon) */}
       <div className="p-4 sm:p-5 rounded-xl border border-slate-200/80 bg-slate-50/70 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-3">
           <div className="flex items-center gap-2">
@@ -941,50 +1355,28 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="phone"
-              className="block text-xs font-semibold text-ink"
-            >
-              <span className="inline-flex items-center gap-1">
-                <Phone
-                  className="w-3.5 h-3.5 text-ink-muted shrink-0"
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
-                <span>Telefon de contact (România)</span>
-              </span>
-            </label>
-            <input
-              id="phone"
-              name="phone"
-              type="tel"
-              defaultValue={profile.phone ?? ""}
-              placeholder="0722 000 000"
-              className="catalog-input"
-            />
-          </div>
-
-          {accountType === "company" && (
-            <div className="space-y-1.5">
-              <label
-                htmlFor="company_cui"
-                className="block text-xs font-semibold text-ink"
-              >
-                CUI / CIF Firmă *
-              </label>
-              <input
-                id="company_cui"
-                name="company_cui"
-                type="text"
-                required={accountType === "company"}
-                defaultValue={profile.company_cui ?? ""}
-                placeholder="RO12345678"
-                className="catalog-input"
+        <div className="space-y-1.5">
+          <label
+            htmlFor="phone"
+            className="block text-xs font-semibold text-ink"
+          >
+            <span className="inline-flex items-center gap-1">
+              <Phone
+                className="w-3.5 h-3.5 text-ink-muted shrink-0"
+                strokeWidth={1.8}
+                aria-hidden="true"
               />
-            </div>
-          )}
+              <span>Telefon de contact (România)</span>
+            </span>
+          </label>
+          <input
+            id="phone"
+            name="phone"
+            type="tel"
+            defaultValue={profile.phone ?? ""}
+            placeholder="0722 000 000"
+            className="catalog-input text-base sm:text-sm"
+          />
         </div>
       </div>
 
@@ -999,7 +1391,7 @@ export function ProfileForm({ profile, cities }: ProfileFormProps) {
           rows={3}
           defaultValue={profile.bio ?? ""}
           placeholder="Ex: Predare rapidă în zona Piața Victoriei sau la sediul nostru Luni–Vineri 09:00–18:00. Toate echipamentele sunt verificate înainte de predare."
-          className="catalog-input"
+          className="catalog-input text-base sm:text-sm"
         />
         <p className="text-[11px] text-ink-muted">
           Acest text apare pe pagina anunțurilor tale pentru a ajuta chiriașii

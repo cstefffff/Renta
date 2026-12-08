@@ -15,6 +15,7 @@ import {
 import {
   formatZodIssues,
   signUpSchema,
+  splitDisplayName,
   updateProfileSchema,
 } from "@/lib/validations/profile";
 import type {
@@ -137,11 +138,20 @@ export async function signUpAction(
 
   const rawEmail = String(formData.get("email") ?? "").trim().toLowerCase();
   const rawPassword = String(formData.get("password") ?? "");
-  const rawDisplayName = String(formData.get("display_name") ?? "").trim();
+  const rawFirstName = String(formData.get("first_name") ?? "")
+    .trim()
+    .replace(/\s+/g, " ");
+  const rawLastName = String(formData.get("last_name") ?? "")
+    .trim()
+    .replace(/\s+/g, " ");
   const rawAccountType =
     String(formData.get("account_type") ?? "individual").trim() === "company"
       ? "company"
       : "individual";
+  const rawDisplayName =
+    rawAccountType === "company"
+      ? String(formData.get("display_name") ?? "").trim().replace(/\s+/g, " ")
+      : `${rawFirstName} ${rawLastName}`.trim();
   const rawCity =
     String(formData.get("city") ?? "București").trim() || "București";
   const rawCompanyCui = String(formData.get("company_cui") ?? "").trim();
@@ -159,6 +169,8 @@ export async function signUpAction(
   const parsed = signUpSchema.safeParse({
     email: rawEmail,
     password: rawPassword,
+    first_name: rawFirstName,
+    last_name: rawLastName,
     display_name: rawDisplayName,
     account_type: rawAccountType,
     city: rawCity,
@@ -174,6 +186,8 @@ export async function signUpAction(
   const {
     email,
     password,
+    first_name: firstName,
+    last_name: lastName,
     display_name: displayName,
     account_type: accountType,
     city,
@@ -196,6 +210,8 @@ export async function signUpAction(
       options: {
         emailRedirectTo: `${siteUrl}/auth/callback`,
         data: {
+          first_name: firstName,
+          last_name: lastName,
           display_name: displayName,
           account_type: accountType,
           city,
@@ -387,11 +403,22 @@ export async function updateProfileAction(
     );
   }
 
-  const rawDisplayName = String(formData.get("display_name") ?? "").trim();
+  const rawFirstName = String(formData.get("first_name") ?? "")
+    .trim()
+    .replace(/\s+/g, " ");
+  const rawLastName = String(formData.get("last_name") ?? "")
+    .trim()
+    .replace(/\s+/g, " ");
   const rawAccountType =
     String(formData.get("account_type") ?? "individual").trim() === "company"
       ? "company"
       : "individual";
+  const rawDisplayName =
+    rawAccountType === "company"
+      ? String(formData.get("display_name") ?? "")
+          .trim()
+          .replace(/\s+/g, " ")
+      : `${rawFirstName} ${rawLastName}`.trim();
   const rawCity =
     String(formData.get("city") ?? "București").trim() || "București";
   const rawBio = String(formData.get("bio") ?? "").trim();
@@ -399,6 +426,8 @@ export async function updateProfileAction(
   const rawPhone = String(formData.get("phone") ?? "").trim();
 
   const parsed = updateProfileSchema.safeParse({
+    first_name: rawFirstName,
+    last_name: rawLastName,
     display_name: rawDisplayName,
     account_type: rawAccountType,
     city: rawCity,
@@ -413,6 +442,8 @@ export async function updateProfileAction(
   }
 
   const {
+    first_name: firstName,
+    last_name: lastName,
     display_name: displayName,
     account_type: accountType,
     city,
@@ -510,6 +541,29 @@ export async function updateProfileAction(
     );
   }
 
+  // 3. Sincronizăm `first_name`, `last_name` și `display_name` în Supabase Auth `user_metadata`
+  // (non-blocking: datele din PostgreSQL sunt deja salvate; o eroare minoră de Auth se loghează curat).
+  try {
+    const { error: authMetaError } = await supabase.auth.updateUser({
+      data: {
+        first_name: firstName,
+        last_name: lastName,
+        display_name: displayName,
+      },
+    });
+    if (authMetaError) {
+      console.warn(
+        "[RentA][updateProfileAction] Sincronizarea user_metadata a eșuat:",
+        authMetaError.message
+      );
+    }
+  } catch (metaErr) {
+    console.warn(
+      "[RentA][updateProfileAction] Excepție la sincronizarea user_metadata:",
+      metaErr instanceof Error ? metaErr.message : String(metaErr)
+    );
+  }
+
   revalidatePath("/profil");
   revalidatePath("/", "layout");
 
@@ -541,6 +595,8 @@ export async function getMyFullProfile(): Promise<{
   profile: Profile;
   privateData: ProfilePrivate | null;
   email: string;
+  firstName: string;
+  lastName: string;
 } | null> {
   const supabase = await createClient();
   if (!supabase) {
@@ -555,11 +611,11 @@ export async function getMyFullProfile(): Promise<{
     return null;
   }
 
-  const [publicRes, privateRes] = await Promise.all([
+  const [publicResInitial, privateRes] = await Promise.all([
     supabase
       .from("profiles")
       .select(
-        "id, display_name, account_type, city, bio, avatar_url, phone_verified, kyb_verified, rating_avg, rating_count, created_at, updated_at"
+        "id, display_name, account_type, city, bio, avatar_url, phone_verified, kyb_verified, rating_avg, rating_count, created_at, updated_at, company_name, company_address, kyb_verified_at"
       )
       .eq("id", user.id)
       .maybeSingle(),
@@ -570,23 +626,84 @@ export async function getMyFullProfile(): Promise<{
       .maybeSingle(),
   ]);
 
-  const meta = user.user_metadata ?? {};
+  // Fallback defensiv dacă mediul DB nu are încă coloanele KYB din Migrația 005
+  let rawPublic: {
+    id?: string;
+    display_name?: string | null;
+    account_type?: string | null;
+    city?: string | null;
+    bio?: string | null;
+    avatar_url?: string | null;
+    phone_verified?: boolean | null;
+    kyb_verified?: boolean | null;
+    rating_avg?: number | string | null;
+    rating_count?: number | string | null;
+    created_at?: string | null;
+    updated_at?: string | null;
+    company_name?: string | null;
+    company_address?: string | null;
+    kyb_verified_at?: string | null;
+  } | null = publicResInitial.data;
+
+  if (publicResInitial.error) {
+    const fallbackPublic = await supabase
+      .from("profiles")
+      .select(
+        "id, display_name, account_type, city, bio, avatar_url, phone_verified, kyb_verified, rating_avg, rating_count, created_at, updated_at"
+      )
+      .eq("id", user.id)
+      .maybeSingle();
+    rawPublic = fallbackPublic.data;
+  }
+
+  const meta: Record<string, unknown> =
+    user.user_metadata && typeof user.user_metadata === "object"
+      ? (user.user_metadata as Record<string, unknown>)
+      : {};
+
+  const readMetaString = (key: string): string => {
+    const value = meta[key];
+    return typeof value === "string" ? value.trim() : "";
+  };
+
+  const dbCompanyName =
+    typeof rawPublic?.company_name === "string" && rawPublic.company_name.trim()
+      ? rawPublic.company_name.trim()
+      : null;
+  const dbCompanyAddress =
+    typeof rawPublic?.company_address === "string" &&
+    rawPublic.company_address.trim()
+      ? rawPublic.company_address.trim()
+      : null;
+  const dbKybVerifiedAt =
+    typeof rawPublic?.kyb_verified_at === "string"
+      ? rawPublic.kyb_verified_at
+      : null;
+
   const privateData: ProfilePrivate | null = privateRes.data
-    ? (privateRes.data as ProfilePrivate)
+    ? {
+        ...(privateRes.data as ProfilePrivate),
+        company_legal_name: dbCompanyName,
+        company_address: dbCompanyAddress,
+      }
     : null;
 
-  const rawPublic = publicRes.data;
+  const metaDisplayName = readMetaString("display_name");
+  const metaCity = readMetaString("city");
+  const metaPhone = readMetaString("phone");
+  const metaCompanyCui = readMetaString("company_cui");
+
   const profile: Profile = {
     id: user.id,
     display_name:
-      rawPublic?.display_name ??
-      meta.display_name ??
-      user.email?.split("@")[0] ??
+      rawPublic?.display_name ||
+      metaDisplayName ||
+      user.email?.split("@")[0] ||
       "Utilizator RentA",
     account_type:
       (rawPublic?.account_type as AccountType) ??
       (meta.account_type === "company" ? "company" : "individual"),
-    city: rawPublic?.city ?? meta.city ?? "București",
+    city: rawPublic?.city || metaCity || "București",
     bio: rawPublic?.bio ?? null,
     avatar_url: rawPublic?.avatar_url ?? null,
     phone_verified: Boolean(
@@ -600,17 +717,38 @@ export async function getMyFullProfile(): Promise<{
     rating_count: Number(rawPublic?.rating_count ?? 0),
     created_at: rawPublic?.created_at ?? new Date().toISOString(),
     updated_at: rawPublic?.updated_at ?? new Date().toISOString(),
-    phone: privateData?.phone ?? (meta.phone as string | undefined) ?? null,
-    company_cui:
-      privateData?.company_cui ??
-      (meta.company_cui as string | undefined) ??
-      null,
+    phone: privateData?.phone ?? (metaPhone || null),
+    company_cui: privateData?.company_cui ?? (metaCompanyCui || null),
+    company_name: dbCompanyName,
+    company_address: dbCompanyAddress,
+    kyb_verified_at: dbKybVerifiedAt,
   };
+
+  const rawMetaFirstName = readMetaString("first_name");
+  const rawMetaLastName = readMetaString("last_name");
+
+  let firstName = rawMetaFirstName;
+  let lastName = rawMetaLastName;
+
+  // Pentru conturile personale (`individual`), dacă `first_name`/`last_name` lipsesc din
+  // `user_metadata`, derivăm automat din `display_name`. Pentru firme (`company`), lăsăm
+  // `firstName`/`lastName` goale dacă nu există în metadata, pentru a nu altera denumirea firmei.
+  if ((!firstName || !lastName) && profile.account_type === "individual") {
+    const fallback = splitDisplayName(profile.display_name);
+    if (!firstName) {
+      firstName = fallback.firstName;
+    }
+    if (!lastName) {
+      lastName = fallback.lastName;
+    }
+  }
 
   return {
     profile,
     privateData,
     email: user.email ?? "",
+    firstName,
+    lastName,
   };
 }
 

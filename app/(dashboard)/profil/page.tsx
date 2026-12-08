@@ -107,11 +107,13 @@ export default async function ProfilPage({
     );
   }
 
-  const { profile, privateData, email } = fullProfile;
+  const { profile, privateData, email, firstName, lastName } = fullProfile;
 
   const profileData: ProfileData = {
     id: profile.id,
     email,
+    first_name: firstName,
+    last_name: lastName,
     full_name: profile.display_name,
     account_type: profile.account_type,
     company_cui: profile.company_cui ?? privateData?.company_cui ?? null,

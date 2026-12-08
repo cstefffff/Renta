@@ -21,6 +21,7 @@ import {
 import {
   formatZodIssues,
   signUpSchema,
+  splitDisplayName,
   updateProfileSchema,
 } from "@/lib/validations/profile";
 
@@ -127,10 +128,24 @@ describe("Validări Zod — Creare și Editare Anunț (lib/validations/listings.
 });
 
 describe("Validări Zod — Profil & Autentificare (lib/validations/profile.ts)", () => {
-  it("acceptă înregistrarea validă pentru persoană fizică și firmă cu telefon și CUI românesc", () => {
+  it("acceptă înregistrarea validă pentru persoană fizică și firmă cu prenume, nume, telefon și CUI românesc", () => {
+    const individualSignup = signUpSchema.safeParse({
+      email: "stefan@example.ro",
+      password: "ParolaSigura123",
+      first_name: "Ștefan",
+      last_name: "Bălan-Popescu",
+      display_name: "Ștefan Bălan-Popescu",
+      account_type: "individual",
+      city: "București",
+      phone: "0722 123 456",
+    });
+    expect(individualSignup.success).toBe(true);
+
     const companySignup = signUpSchema.safeParse({
       email: "contact@sculepro.ro",
       password: "ParolaSigura123",
+      first_name: "Andrei",
+      last_name: "Popescu",
       display_name: "SculePro Rentals SRL",
       account_type: "company",
       city: "Cluj-Napoca",
@@ -140,8 +155,72 @@ describe("Validări Zod — Profil & Autentificare (lib/validations/profile.ts)"
     expect(companySignup.success).toBe(true);
   });
 
-  it("respinge un număr de telefon invalid sau un CUI malformat", () => {
+  it("respinge înregistrarea fără prenume, fără nume de familie sau cu cifre în nume", () => {
+    const missingLastName = signUpSchema.safeParse({
+      email: "test@example.ro",
+      password: "ParolaSigura123",
+      first_name: "Andrei",
+      last_name: "",
+      display_name: "Andrei",
+      account_type: "individual",
+      city: "București",
+    });
+    expect(missingLastName.success).toBe(false);
+
+    const invalidChars = signUpSchema.safeParse({
+      email: "test@example.ro",
+      password: "ParolaSigura123",
+      first_name: "Andrei123",
+      last_name: "Popescu",
+      display_name: "Andrei123 Popescu",
+      account_type: "individual",
+      city: "București",
+    });
+    expect(invalidChars.success).toBe(false);
+  });
+
+  it("acceptă actualizarea profilului validă și respinge lipsa first_name/last_name sau formate invalide", () => {
+    const validIndividual = updateProfileSchema.safeParse({
+      first_name: "Andrei",
+      last_name: "Popescu",
+      display_name: "Andrei Popescu",
+      account_type: "individual",
+      city: "Iași",
+      phone: "0722 123 456",
+    });
+    expect(validIndividual.success).toBe(true);
+
+    const validCompany = updateProfileSchema.safeParse({
+      first_name: "Ioana",
+      last_name: "Marin-Ionescu",
+      display_name: "Atelier SRL",
+      account_type: "company",
+      city: "Brașov",
+      company_cui: "RO12345678",
+    });
+    expect(validCompany.success).toBe(true);
+
+    const missingFirstName = updateProfileSchema.safeParse({
+      first_name: "",
+      last_name: "Popescu",
+      display_name: "Popescu",
+      account_type: "individual",
+      city: "Iași",
+    });
+    expect(missingFirstName.success).toBe(false);
+
+    const missingLastName = updateProfileSchema.safeParse({
+      first_name: "Andrei",
+      last_name: "   ",
+      display_name: "Andrei",
+      account_type: "individual",
+      city: "Iași",
+    });
+    expect(missingLastName.success).toBe(false);
+
     const badPhone = updateProfileSchema.safeParse({
+      first_name: "Andrei",
+      last_name: "Popescu",
       display_name: "Andrei Popescu",
       account_type: "individual",
       city: "Iași",
@@ -150,6 +229,8 @@ describe("Validări Zod — Profil & Autentificare (lib/validations/profile.ts)"
     expect(badPhone.success).toBe(false);
 
     const badCui = updateProfileSchema.safeParse({
+      first_name: "Ioana",
+      last_name: "Marin",
       display_name: "Atelier SRL",
       account_type: "company",
       city: "Brașov",
@@ -158,8 +239,33 @@ describe("Validări Zod — Profil & Autentificare (lib/validations/profile.ts)"
     expect(badCui.success).toBe(false);
   });
 
+  it("sparge corect display_name în prenume și nume de familie prin splitDisplayName", () => {
+    expect(splitDisplayName("Stefan Carp")).toEqual({
+      firstName: "Stefan",
+      lastName: "Carp",
+    });
+    expect(splitDisplayName("Ana Maria Popescu")).toEqual({
+      firstName: "Ana",
+      lastName: "Maria Popescu",
+    });
+    expect(splitDisplayName("Stefan")).toEqual({
+      firstName: "Stefan",
+      lastName: "",
+    });
+    expect(splitDisplayName("  Ana   Maria   Popescu  ")).toEqual({
+      firstName: "Ana",
+      lastName: "Maria Popescu",
+    });
+    expect(splitDisplayName("   ")).toEqual({
+      firstName: "",
+      lastName: "",
+    });
+  });
+
   it("formatează corect erorile Zod prin formatZodIssues", () => {
     const parsed = updateProfileSchema.safeParse({
+      first_name: "A",
+      last_name: "",
       display_name: "A",
       account_type: "individual",
       city: "B",
@@ -169,6 +275,8 @@ describe("Validări Zod — Profil & Autentificare (lib/validations/profile.ts)"
     if (!parsed.success) {
       const formatted = formatZodIssues(parsed.error.issues);
       expect(formatted.firstMessage.length).toBeGreaterThan(0);
+      expect(formatted.fieldErrors.first_name).toBeDefined();
+      expect(formatted.fieldErrors.last_name).toBeDefined();
       expect(formatted.fieldErrors.display_name).toBeDefined();
       expect(formatted.fieldErrors.city).toBeDefined();
     }

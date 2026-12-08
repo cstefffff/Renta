@@ -16,6 +16,35 @@ import { z } from "zod";
 
 const RO_PHONE_REGEX = /^(\+?40|0)\s?7\d{2}[\s.-]?\d{3}[\s.-]?\d{3}$/;
 const RO_CUI_REGEX = /^(RO)?\s?\d{2,10}$/i;
+// Permite litere (inclusiv diacritice românești ăâîșț), spații, cratimă și apostrof
+const PERSON_NAME_REGEX = /^[\p{L}][\p{L}\s'-]*$/u;
+
+// Reguli comune reutilizate atât la înregistrare (`signUpSchema`), cât și la editarea profilului (`updateProfileSchema`)
+const firstNameField = z
+  .string()
+  .trim()
+  .min(
+    2,
+    "Prenumele este obligatoriu și trebuie să aibă cel puțin 2 caractere."
+  )
+  .max(50, "Prenumele nu poate depăși 50 de caractere.")
+  .regex(
+    PERSON_NAME_REGEX,
+    "Prenumele poate conține doar litere, spații sau cratimă."
+  );
+
+const lastNameField = z
+  .string()
+  .trim()
+  .min(
+    2,
+    "Numele de familie este obligatoriu și trebuie să aibă cel puțin 2 caractere."
+  )
+  .max(50, "Numele de familie nu poate depăși 50 de caractere.")
+  .regex(
+    PERSON_NAME_REGEX,
+    "Numele de familie poate conține doar litere, spații sau cratimă."
+  );
 
 export const signUpSchema = z
   .object({
@@ -28,6 +57,8 @@ export const signUpSchema = z
       .string()
       .min(6, "Parola trebuie să conțină minimum 6 caractere.")
       .max(128, "Parola nu poate depăși 128 de caractere."),
+    first_name: firstNameField,
+    last_name: lastNameField,
     display_name: z
       .string()
       .trim()
@@ -71,6 +102,8 @@ export const signUpSchema = z
 
 export const updateProfileSchema = z
   .object({
+    first_name: firstNameField,
+    last_name: lastNameField,
     display_name: z
       .string()
       .trim()
@@ -114,6 +147,36 @@ export const updateProfileSchema = z
       });
     }
   });
+
+/**
+ * Helper pur pentru spargerea unui `display_name` existent în `firstName` + `lastName`
+ * la primul spațiu (fallback pentru conturile create anterior introducerii câmpurilor
+ * distincte în `user_metadata`).
+ *
+ * Analogie C / Java:
+ * - Similar cu `String.indexOf(' ')` + `substring(...)` pe un șir normalizat:
+ *   `"Ana Maria Popescu"` -> `{ firstName: "Ana", lastName: "Maria Popescu" }`,
+ *   `"Stefan"` -> `{ firstName: "Stefan", lastName: "" }`.
+ */
+export function splitDisplayName(displayName: string): {
+  firstName: string;
+  lastName: string;
+} {
+  const normalized = displayName.trim().replace(/\s+/g, " ");
+  if (!normalized) {
+    return { firstName: "", lastName: "" };
+  }
+
+  const firstSpaceIndex = normalized.indexOf(" ");
+  if (firstSpaceIndex === -1) {
+    return { firstName: normalized, lastName: "" };
+  }
+
+  return {
+    firstName: normalized.slice(0, firstSpaceIndex),
+    lastName: normalized.slice(firstSpaceIndex + 1),
+  };
+}
 
 /**
  * Helper compatibil Zod v4 pentru extragerea primului mesaj de eroare și a mapării

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getAdminDashboardDataAction } from "@/app/actions/admin";
 import { getAdminMarketingDataAction } from "@/app/actions/marketing";
+import { getAdminFinancialKpiDataAction } from "@/app/actions/financial-kpi";
 import { AdminDashboardClient } from "@/components/admin/AdminDashboardClient";
 
 export const dynamic = "force-dynamic";
@@ -16,9 +17,10 @@ export const dynamic = "force-dynamic";
  *   exactă prin care fondatorul își poate promova propriul cont în Supabase SQL Editor.
  */
 export default async function AdminPage() {
-  const [data, marketingData] = await Promise.all([
+  const [data, marketingData, financialKpiData] = await Promise.all([
     getAdminDashboardDataAction(),
     getAdminMarketingDataAction(),
+    getAdminFinancialKpiDataAction(),
   ]);
 
   if (!data.authorized) {
@@ -99,6 +101,10 @@ export default async function AdminPage() {
   }
 
   return (
-    <AdminDashboardClient initialData={data} marketingData={marketingData} />
+    <AdminDashboardClient
+      initialData={data}
+      marketingData={marketingData}
+      financialKpiData={financialKpiData}
+    />
   );
 }
